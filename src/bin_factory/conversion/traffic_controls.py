@@ -84,6 +84,13 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
             log.warning("lane=%s: malformed stop zone, skipping: %s", controlled_lane_id, exc)
             continue
 
+        junction, phase = element_data.intersection_id, element_data.phase_idx
+        if is_light and junction < 0 and not scenario.metadata.scenario_length:
+            # PY123D-REPORT[nuplan]: light stop polygons name no intersection and no phase, so each light of a static
+            # map would cycle alone. The lanes after an approach lie in the junction its light guards, and
+            # group_facing_phases sets the phase. Scenes keep -1: they replay their logged states.
+            junction, phase = _junction_after(controlled_lanes, lanes_by_id), 0
+
         controls.append(
             schema.TrafficControl(
                 id=next_id,
@@ -92,14 +99,21 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
                 stop_line=stop_line,
                 heading=heading,
                 states=[puffer_types.TLState.UNKNOWN] * scenario.metadata.scenario_length if is_light else [],
-                intersection_id=element_data.intersection_id,
-                phase_idx=element_data.phase_idx if element_data.intersection_id >= 0 else -1,
+                intersection_id=junction,
+                phase_idx=phase if junction >= 0 else -1,
             ),
         )
         covered_lanes.update(controlled_lanes)
         next_id += 1
 
     scenario.traffic_controls = group_facing_phases(controls)
+
+
+def _junction_after(lane_ids: list[int], lanes_by_id: dict[int, schema.RoadPolyline]) -> int:
+    """Return the intersection that the lanes after ``lane_ids`` lie in, or -1 unless there is exactly one."""
+    exit_ids = [exit_id for lane_id in lane_ids for exit_id in lanes_by_id[lane_id].exit_lanes]
+    junctions = {lanes_by_id[exit_id].intersection_id for exit_id in exit_ids if exit_id in lanes_by_id} - {-1}
+    return junctions.pop() if len(junctions) == 1 else -1
 
 
 def group_facing_phases(controls: list[schema.TrafficControl]) -> list[schema.TrafficControl]:

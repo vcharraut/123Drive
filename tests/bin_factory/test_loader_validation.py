@@ -60,6 +60,16 @@ def test_womd_prediction_targets_resolve_track_ids_and_ego():
     assert metadata.tracks_to_predict == [0, 2]
 
 
+def test_static_map_in_a_global_frame_is_centred_and_a_map_near_the_origin_keeps_its_frame():
+    def origin(points):
+        lane = SimpleNamespace(centerline_3d=SimpleNamespace(array=np.array(points, dtype=np.float64)))
+        return extractor._static_map_origin(SimpleNamespace(get_all_map_objects_in_layers=lambda layers: [lane]))  # ty: ignore[invalid-argument-type]
+
+    # UTM at 4,690 km north: float32 steps are 0.5 m there.
+    assert origin([[330654.2, 4689300.7, 3.0], [333453.4, 4691240.1, 5.0]]).tolist() == [332054.0, 4690270.0, 0.0]
+    assert origin([[-16381.0, -9000.0, 0.0], [12000.0, 9000.0, 0.0]]).tolist() == [0.0, 0.0, 0.0]
+
+
 def test_singleton_ego_corridor_is_valid():
     state = SimpleNamespace(center_se3=SimpleNamespace(x=1.0, y=2.0))
     map_api = SimpleNamespace(

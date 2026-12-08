@@ -4,8 +4,11 @@ from typing import cast
 
 import numpy as np
 import shapely
+from scipy.sparse import csr_matrix
+from scipy.sparse.csgraph import connected_components
 
 from bin_factory import puffer_types, schema
+from bin_factory.generators.graph import GRAPH_LANE_TYPES
 from bin_factory.schema import remap_element_refs
 
 
@@ -31,6 +34,40 @@ def clean_map(polylines: dict[int, schema.RoadPolyline]) -> None:
     _drop_partial_neighbors(lanes)
     fill_missing_speed_limits(lanes)
     drop_duplicate_lines(polylines)
+
+
+def drop_dead_end_lanes(polylines: dict[int, schema.RoadPolyline]) -> int:
+    """Keep the largest set of drivable lanes that a vehicle never has to leave, in place, and count the lanes dropped.
+
+    In that set every lane has a successor, and every lane reaches every other over successors and lane changes. A lane
+    outside it leads to a lane without successor, where the simulator removes the vehicle. Use it on static maps: a
+    scene needs the lanes its logged agents drive on.
+    """
+    lanes = {i: lane for i, lane in polylines.items() if lane.is_lane and lane.type in GRAPH_LANE_TYPES}
+    keep, count = set(lanes), -1
+    while len(keep) != count:
+        count = len(keep)
+        index = {lane_id: k for k, lane_id in enumerate(keep)}
+        hops = [
+            (index[i], index[j])
+            for i in keep
+            for j in [*lanes[i].exit_lanes, *lanes[i].left_neighbor, *lanes[i].right_neighbor]
+            if j in index
+        ]
+        rows, cols = np.array(hops, dtype=int).reshape(-1, 2).T
+        graph = csr_matrix((np.ones(len(hops)), (rows, cols)), shape=(count, count))
+        labels = connected_components(graph, directed=True, connection="strong")[1]
+        largest = np.bincount(labels, minlength=1).argmax()
+        keep = {i for i, k in index.items() if labels[k] == largest}
+        keep = {i for i in keep if any(j in keep for j in lanes[i].exit_lanes)}
+    kept = {i: i for i in polylines if i not in lanes or i in keep}
+    dropped = len(polylines) - len(kept)
+    for element_id in list(polylines):
+        if element_id in kept:
+            polylines[element_id] = remap_element_refs(polylines[element_id], kept)
+        else:
+            del polylines[element_id]
+    return dropped
 
 
 def prune_invalid_map_elements(scenario: schema.PufferScenario, extras: schema.ExtractionExtras | None = None) -> None:

@@ -44,6 +44,7 @@ uv run convert --preset nuplan --py123d_path /data/123d --output ./output
 | `--edge_max_segment_length METRES` | `1.0` | Maximum road-edge segment length; zero disables interpolation |
 | `--area_threshold METRES` | `0.1` | Polyline and surface-outline simplification tolerance; zero disables simplification |
 | `--reverse_road_edges` | off | Reverse road-edge point order |
+| `--drop_dead_ends` | off | Keep the largest set of drivable lanes that a vehicle never has to leave; for static maps |
 | `--infer_traffic_lights` | off | Impute and correct traffic-light states from vehicle trajectories |
 | `--speed_limit_source {road,signs}` | `road` | Use road speed limits or the last speed sign |
 | `--static_objects {all,onroad}` | `onroad` | Keep every static map object or only those on the road |

@@ -10,7 +10,7 @@ values. Boolean flags enabled by a preset cannot currently be disabled from the 
 | `carla` | `carla` | `log_name` | Reverse road edges; speed limits from signs |
 | `griffin` | `griffin` | `log_name` | Reverse road edges; speed limits from signs; infer traffic lights |
 | `nuplan` | `nuplan` | `scene_uuid` | 20 s duration; reverse road edges; infer traffic lights |
-| `nuplan-map` | `nuplan` | `location` | Map-only city maps; reverse road edges |
+| `nuplan-map` | `nuplan` | `location` | Map-only city maps; reverse road edges; drop dead ends |
 | `nuplan-mini` | `nuplan-mini` | `scene_uuid` | 20 s duration; reverse road edges; infer traffic lights |
 | `nurec` | `nurec-2604` | `log_name` | Start at frame 1; infer traffic lights |
 | `nuscenes` | `nuscenes` | `scene_uuid` | Reverse road edges |

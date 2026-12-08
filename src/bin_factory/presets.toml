@@ -33,6 +33,7 @@ scenario_id_field = "scene_uuid"
 datasets = ["nuplan"]
 map_only = true
 reverse_road_edges = true
+drop_dead_ends = true
 scenario_id_field = "location"
 
 [nuplan-mini]

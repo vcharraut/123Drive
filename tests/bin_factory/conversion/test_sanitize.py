@@ -1,7 +1,7 @@
 import numpy as np
 
 from bin_factory import puffer_types, schema
-from bin_factory.conversion.sanitize import clean_map, prune_invalid_map_elements
+from bin_factory.conversion.sanitize import clean_map, drop_dead_end_lanes, prune_invalid_map_elements
 
 
 def _road(points, layer=puffer_types.MapLayer.LANE, kind=puffer_types.LaneType.SURFACE_STREET, **fields):
@@ -49,6 +49,33 @@ def test_prune_filters_extras_against_surviving_lanes():
 
     assert set(extras.traffic_lights) == {8}  # TL on pruned lane 2 dropped
     assert extras.stop_zones[0].controlled_lanes == [1]
+
+
+def test_drop_dead_end_lanes_keeps_the_largest_loop_without_dead_ends():
+    bike = _road(np.zeros((2, 2)), kind=puffer_types.LaneType.BIKE_LANE, exit_lanes=[9])
+    map_ = {
+        # A loop of three lanes; lane 3 runs beside lane 2 and also leads into lane 1.
+        1: _lane(2, exit_lanes=(2, 4)),
+        2: _road(np.zeros((2, 2)), exit_lanes=[1], right_neighbor=[3, 7]),
+        3: _road(np.zeros((2, 2)), exit_lanes=[1], left_neighbor=[2]),
+        4: _lane(2, exit_lanes=(5,)),  # leaves the loop and leads to a lane without successor
+        5: _lane(2),
+        6: _lane(2, exit_lanes=(1,)),  # leads into the loop, but no kept lane reaches it
+        7: _lane(2),  # beside lane 2, without successor
+        8: _lane(2, exit_lanes=(9,)),  # a smaller loop
+        9: _lane(2, exit_lanes=(8,)),
+        10: bike,  # not a drivable lane: it stays, without its link to a dropped lane
+        11: _road(
+            [[0, 0], [1, 0]], layer=puffer_types.MapLayer.ROAD_EDGE, kind=puffer_types.RoadEdgeType.ROAD_EDGE_BOUNDARY
+        ),
+    }
+
+    assert drop_dead_end_lanes(map_) == 6
+
+    assert set(map_) == {1, 2, 3, 10, 11}
+    assert map_[1].exit_lanes == [2]
+    assert map_[2].right_neighbor == [3]
+    assert map_[10].exit_lanes == []
 
 
 def test_clean_map_drops_distant_or_unknown_links_and_infers_undefined_types():

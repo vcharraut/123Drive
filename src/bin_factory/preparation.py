@@ -3,7 +3,12 @@ from typing import Any
 
 from bin_factory import loader, schema
 from bin_factory.conversion.geometry import interpolate_all_polygons, process_polylines, reverse_road_edges
-from bin_factory.conversion.sanitize import clean_map, drop_duplicate_lines, prune_invalid_map_elements
+from bin_factory.conversion.sanitize import (
+    clean_map,
+    drop_dead_end_lanes,
+    drop_duplicate_lines,
+    prune_invalid_map_elements,
+)
 from bin_factory.conversion.traffic_controls import process_traffic_controls
 from bin_factory.generators.routes import process_agent_routes
 from bin_factory.generators.shoulder_edges import add_shoulder_edges
@@ -29,6 +34,7 @@ class ConversionSettings:
     shoulders: str = "drivable"
     ramp_widening_m: float = 0.0
     reverse_road_edges: bool = False
+    drop_dead_ends: bool = False
     infer_traffic_lights: bool = False
 
 
@@ -55,6 +61,8 @@ def prepare_scenario(py123d_data: Any, settings: ConversionSettings) -> schema.P
     # Simplification straightens small kinks, so road lines that differed by more than the duplicate distance can match
     drop_duplicate_lines(scenario.polylines)
     interpolate_all_polygons(scenario, tolerance=settings.area_threshold)
+    if settings.drop_dead_ends:
+        log.info("dead ends: %d lanes dropped", drop_dead_end_lanes(scenario.polylines))
     prune_invalid_map_elements(scenario, extras)
     if settings.infer_traffic_lights:
         infer_traffic_lights(scenario, extras)

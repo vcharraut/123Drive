@@ -110,7 +110,21 @@ Macadam supplies moving agents. Generation with identical options is repeatable.
 The converter selects scenes, resamples trajectories, and loads nearby map geometry.
 It centers coordinates, processes geometry and traffic controls, computes vehicle
 routes and lane distances, validates the result, and writes one binary per scene.
-Map-only conversion writes static maps without agents.
+Map-only conversion writes static maps without agents. A static map more than 100 km
+from the origin, such as a nuPlan city in UTM, is centred on its lanes, because the
+binary stores float32 coordinates; a map nearer the origin keeps its frame.
+
+`--drop_dead_ends` keeps the largest set of drivable lanes where every lane has a
+successor and every lane reaches every other over successors and lane changes. Macadam
+removes a vehicle that reaches a lane without successor. The `nuplan-map` preset sets
+it and keeps 44–66% of the lane length of each city. Scenes need the lanes their
+logged agents drive on, so use it on static maps only.
+
+Static maps carry junction and phase IDs for their traffic lights and no light states:
+Macadam generates the states. Facing approaches of a junction share a phase ID, so left
+turns are unprotected. Where the source names no junction for a light, as in nuPlan, a
+static map takes the junction of the lanes after the light's approach lanes. A scene
+leaves such a light without IDs, because scenes replay their logged light states.
 
 Metadata stores the coordinate origin in float64 `origin_xyz`. It also stores the source
 scene UUID, log name, split, and extraction versions for logs and maps.

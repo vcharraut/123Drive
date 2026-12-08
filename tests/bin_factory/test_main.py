@@ -63,6 +63,12 @@ def test_explicit_flags_override_preset_values():
     assert settings.reverse_road_edges  # still from the preset
 
 
+def test_nuplan_map_preset_drops_dead_ends_and_other_presets_keep_every_lane():
+    assert main.parse_args(["--preset", "nuplan-map", "--py123d_path", "data"])[1].drop_dead_ends
+    assert not main.parse_args(["--preset", "opendrive", "--py123d_path", "data"])[1].drop_dead_ends
+    assert not main.parse_args(["--preset", "nuplan", "--py123d_path", "data"])[1].drop_dead_ends
+
+
 def test_opendrive_dataset_converts_maps_only():
     args, _settings = main.parse_args(["--datasets", "opendrive", "--py123d_path", "data"])
 

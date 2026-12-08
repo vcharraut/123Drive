@@ -139,3 +139,26 @@ def test_light_stop_line_lies_on_its_approach_stop_zone(zone_x0, expected_x):
 
     assert [tc.controlled_lanes for tc in scenario.traffic_controls] == [[2]]
     np.testing.assert_allclose(scenario.traffic_controls[0].stop_line.mean(axis=0), [expected_x, 0, 0], atol=1e-9)
+
+
+def _junction_light_scenario(length):
+    """nuPlan: light stop polygons on three approaches of junction 7 and on one of no junction, with no IDs."""
+    ends = {1: [[-20, 0], [-10, 0]], 2: [[20, 3], [10, 3]], 3: [[0, -20], [0, -10]], 4: [[50, 0], [60, 0]]}
+    lanes = {}
+    for lane_id, (start, end) in ends.items():
+        ahead = np.subtract(end, start)
+        lanes[lane_id] = _lane(puffer_types.LaneType.SURFACE_STREET, [[*start, 0], [*end, 0]])
+        lanes[lane_id + 10] = _lane(puffer_types.LaneType.SURFACE_STREET, [[*end, 0], [*(end + ahead), 0]])
+        lanes[lane_id].exit_lanes, lanes[lane_id + 10].entry_lanes = [lane_id + 10], [lane_id]
+        lanes[lane_id + 10].intersection_id = 7 if lane_id < 4 else -1
+    light, square = int(puffer_types.TCType.TRAFFIC_LIGHT), np.array([[-1, -1, 0], [-1, 1, 0], [1, 1, 0], [1, -1, 0]])
+    zones = [schema.StopZone(light, square + np.array([*end, 0]), [i]) for i, (_, end) in ends.items()]
+    scenario = _scenario(lanes, length)
+    process_traffic_controls(scenario, schema.ExtractionExtras(stop_zones=zones))
+    return [(tc.controlled_lanes, tc.intersection_id, tc.phase_idx) for tc in scenario.traffic_controls]
+
+
+def test_static_map_lights_take_the_junction_after_their_approach_and_scene_lights_keep_none():
+    # Facing approaches 1 and 2 share a phase and the crossing approach 3 gets the next one.
+    assert _junction_light_scenario(0) == [([1], 7, 0), ([2], 7, 0), ([3], 7, 1), ([4], -1, -1)]
+    assert _junction_light_scenario(5) == [([1], -1, -1), ([2], -1, -1), ([3], -1, -1), ([4], -1, -1)]

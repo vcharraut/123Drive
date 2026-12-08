@@ -115,6 +115,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="Reverse road-edge polyline order to match the Waymo convention",
     )
     parser.add_argument(
+        "--drop_dead_ends",
+        action="store_true",
+        default=DEFAULTS.drop_dead_ends,
+        help="Keep the largest set of drivable lanes that a vehicle never has to leave. For static maps.",
+    )
+    parser.add_argument(
         "--infer_traffic_lights",
         action="store_true",
         default=DEFAULTS.infer_traffic_lights,

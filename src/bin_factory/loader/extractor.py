@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 
 SCENE_MAP_MARGIN = 250.0  # Lateral buffer in metres around the ego path for scene scenarios
+GLOBAL_FRAME_OFFSET = 100_000.0  # Metres from the origin where a static map counts as global; float32 steps reach 8 mm
 MIN_LINE_LENGTH = 0.1  # Minimum road line length in metres
 JUNCTION_SHOULDER_MIN_OVERLAP = 0.5  # Area fraction inside intersections that makes a shoulder a junction shoulder
 STATIC_OBJECT_LEVEL_TOL = 2.0  # Maximum height difference in metres between a road surface and an object on it
@@ -86,6 +87,8 @@ def extract_scenario(
     centroid = np.zeros(3, dtype=np.float64)
     if ego_states:
         centroid = np.array([s.bounding_box_se3.array[:3] for s in ego_states], dtype=np.float64).mean(axis=0)
+    elif scene_api is None:
+        centroid = _static_map_origin(map_api)
     metadata.origin_xyz = tuple(float(value) for value in centroid)
     # Scenes keep the map near the ego path, unless the map belongs to the log
     corridor = None if ego_states is None or map_api.map_is_per_log else _ego_corridor(ego_states)
@@ -310,6 +313,20 @@ def _extract_traffic_lights(
                 detection.status, puffer_types.TLState.UNKNOWN
             )
     return elements
+
+
+def _static_map_origin(map_api: py123d_api.MapAPI) -> np.ndarray:
+    """Return the centre of a static map in a global frame, in whole metres, and zeros for a map near the origin.
+
+    The binary stores float32: in UTM at 4,690 km north, as nuPlan Boston, one step is 0.5 m. A map within
+    ``GLOBAL_FRAME_OFFSET`` of the origin, such as a CARLA town, keeps its frame.
+    """
+    lanes = _map_objects(map_api, [map_objects.MapLayer.LANE], None)
+    points = np.concatenate([lane.centerline_3d.array[:, :2] for lane in lanes])
+    low, high = points.min(axis=0), points.max(axis=0)
+    if max(-low.min(), high.max()) < GLOBAL_FRAME_OFFSET:
+        return np.zeros(3, dtype=np.float64)
+    return np.array([*np.round((low + high) / 2), 0.0])
 
 
 def _map_objects(map_api: py123d_api.MapAPI, layers: list[Any], corridor: shapely.Geometry | None) -> list[Any]:
