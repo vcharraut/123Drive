@@ -2313,6 +2313,7 @@ dependencies = [
     { name = "laspy", extra = ["lazrs"] },
     { name = "mapbox-earcut" },
     { name = "matplotlib" },
+    { name = "msgpack" },
     { name = "networkx" },
     { name = "notebook" },
     { name = "numpy" },
@@ -2339,7 +2340,7 @@ dependencies = [
 requires-dist = [
     { name = "aioboto3", marker = "extra == 'nuplan'" },
     { name = "autoclasstoc", marker = "extra == 'docs'" },
-    { name = "av", specifier = ">=14.4.0,<16" },
+    { name = "av", specifier = ">=15.0.0,<16" },
     { name = "boto3", marker = "extra == 'av2'", specifier = ">=1.26" },
     { name = "cachetools" },
     { name = "cachetools", marker = "extra == 'nuplan'" },
@@ -2348,6 +2349,7 @@ requires-dist = [
     { name = "furo", marker = "extra == 'docs'" },
     { name = "geopandas" },
     { name = "google-cloud-storage", marker = "extra == 'waymo'", specifier = ">=2.14" },
+    { name = "h5py", marker = "extra == 'zod'" },
     { name = "huggingface-hub", marker = "extra == 'hf'", specifier = ">=0.23" },
     { name = "hydra-colorlog" },
     { name = "hydra-core" },
@@ -2355,6 +2357,7 @@ requires-dist = [
     { name = "laspy", extras = ["lazrs"] },
     { name = "mapbox-earcut" },
     { name = "matplotlib" },
+    { name = "msgpack" },
     { name = "myst-parser", marker = "extra == 'docs'" },
     { name = "networkx" },
     { name = "notebook" },
@@ -2403,7 +2406,7 @@ requires-dist = [
     { name = "typing-extensions" },
     { name = "viser", specifier = "==1.0.24" },
 ]
-provides-extras = ["dev", "docs", "nuplan", "nuscenes", "waymo", "av2", "griffin", "nurec", "ffmpeg", "hf", "ncore", "examples", "shifts"]
+provides-extras = ["dev", "docs", "nuplan", "nuscenes", "waymo", "av2", "griffin", "nurec", "ffmpeg", "hf", "ncore", "examples", "shifts", "zod"]
 
 [[package]]
 name = "pyarrow"
