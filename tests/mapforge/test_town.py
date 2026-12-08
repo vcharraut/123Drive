@@ -80,6 +80,37 @@ def test_lanes_do_not_fold_or_cross_outside_junctions(lanes):
     assert shapely.STRtree(streets).query(streets, predicate="crosses").size == 0
 
 
+def test_largest_vehicle_stays_inside_the_kerbs(scenario, lanes):
+    # The vehicle follows a car lane with a point between its rear axle, 0.3 lengths behind its centre, and its
+    # centre, so its box reaches 0.5 lengths behind that point and 0.8 lengths ahead.
+    kerbs = shapely.STRtree([shapely.LineString(p.polyline[:, :2]) for p in scenario.polylines.values() if p.is_edge])
+    corners = np.array([(0.8, 0.5), (0.8, -0.5), (-0.5, -0.5), (-0.5, 0.5)]) * (town.VEHICLE_LENGTH, town.VEHICLE_WIDTH)
+    for lane_id, lane in lanes.items():
+        if lane.type != town.CAR:
+            continue
+        line = shapely.LineString(lane.polyline[:, :2])
+        along = np.arange(0.25, line.length, 0.5)
+        back = shapely.get_coordinates(line.interpolate(along - 0.25))
+        ahead = shapely.get_coordinates(line.interpolate(along + 0.25)) - back
+        ahead /= np.linalg.norm(ahead, axis=1)[:, None]
+        across = np.column_stack((-ahead[:, 1], ahead[:, 0]))
+        boxes = (back + ahead * 0.25)[:, None] + corners[:, :1] * ahead[:, None] + corners[:, 1:] * across[:, None]
+        assert kerbs.query(shapely.polygons(boxes), predicate="intersects").size == 0, lane_id
+
+
+def test_turns_are_single_arcs_and_tight_ones_go_when_the_lanes_stay_connected():
+    east, north, south = np.array([1.0, 0.0]), np.array([0.0, 1.0]), np.array([0.0, -1.0])
+    wide = town.turn_curve(np.array([0.0, 0.0]), np.array([10.0, 6.0]), east, north)
+    assert town.tightest(wide) == pytest.approx(6.0, rel=0.01)
+    assert np.linalg.norm(wide[1:-1] - (4.0, 6.0), axis=1) == pytest.approx(6.0)
+    # Lanes 0 and 1 are neighbours, and both lead to lane 2, which leads back to both. The tight turn out of lane 0
+    # goes, because lane 0 keeps its other exit. The tight turn out of lane 2 stays: it is the only way into lane 1.
+    tight = town.turn_curve(np.array([0.0, 0.0]), np.array([3.0, -3.0]), east, south)
+    turns = [(0, 2, town.CAR), (0, 2, town.CAR), (1, 2, town.CAR), (2, 0, town.CAR), (2, 1, town.CAR)]
+    keep = town.steerable_turns(turns, [tight, wide, wide, wide, tight], [(1, 0)], 3)
+    assert keep.tolist() == [False, True, True, True, True]
+
+
 def test_lanes_stay_out_of_parking(scenario, lanes):
     parking = [shapely.Polygon(s.polygon[:, :2]) for s in scenario.surfaces.values() if s.layer == MapLayer.CARPARK]
     lines = [shapely.LineString(p.polyline[:, :2]) for p in lanes.values()]

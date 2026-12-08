@@ -53,6 +53,14 @@ LAYOUT = {
     "ring": (0.0, 0.5),  # chance of a ring boulevard
 }
 CAR, BUS, BIKE = LaneType.SURFACE_STREET, LaneType.BUS_LANE, LaneType.BIKE_LANE
+# Streets fit the largest vehicle Macadam spawns in evaluation. It follows a lane with its rear axle, 0.3 lengths
+# behind its centre, so its nose reaches 0.8 lengths ahead of the lane point and swings wide in a turn.
+VEHICLE_LENGTH, VEHICLE_WIDTH = 5.5, 2.5
+KERB_MARGIN = 0.55  # between that vehicle and the kerb
+STEERABLE = 4.2  # its turning radius: wheelbase 0.6 lengths, steering limit 0.667 rad
+KERB_RADIUS = 4.5  # of the kerb at a junction corner, where the streets are long enough
+BEND_RADIUS = 12.0  # of a bend inside a street
+TOLERANCE = 0.1  # of the polylines as written
 
 
 def arm_angles(edges: np.ndarray, heading: np.ndarray, live: np.ndarray, node: int) -> tuple[np.ndarray, np.ndarray]:
@@ -278,7 +286,7 @@ def street_network(
     lines = [LineString(line) for line in raw + smooth]
     street, other = shapely.STRtree(lines).query(lines[len(raw) :], predicate="crosses")
     sharp = set(street[other % len(raw) != street])
-    streets = [raw[i] if i in sharp else smooth[i] for i in range(len(raw))]
+    streets = [rounded(raw[i] if i in sharp else smooth[i]) for i in range(len(raw))]
     outward = np.stack([np.array([s[1] - s[0], s[-2] - s[-1]]) for s in streets])
     outward /= np.linalg.norm(outward, axis=2)[:, :, None]
     return points[used], streets, ends.reshape(-1, 2), outward, np.array(corridor)
@@ -490,6 +498,7 @@ def street_geometry(
     width = np.where(major, 3.2, np.where(oneway, rng.uniform(2.6, 2.9, count), rng.uniform(2.75, 3.05, count)))
     extra = np.select([typed == BUS, typed == BIKE], [3.3, 1.6], 0.0)
     side = lanes * width[:, None] + extra
+    side += np.maximum(VEHICLE_WIDTH / 2 + KERB_MARGIN - width[:, None] / 2 - extra, 0)
     half = side.sum(axis=1) / 2
     divider = (side[:, 0] - side[:, 1]) / 2
     lengths = np.array([LineString(s).length for s in streets])
@@ -502,8 +511,9 @@ def street_geometry(
         own, other = half[arms[:, 0]][:, None], half[arms[:, 0]][None, :]
         clear = (other + own * np.abs(cos)) / sin
         clear = np.where(cos < 0, np.minimum(clear, own * sin / np.maximum(-cos, 0.05)), clear)
+        clear += KERB_RADIUS * (1 + cos) / sin
         np.fill_diagonal(clear, 0)
-        setback[arms[:, 0], arms[:, 1]] = np.maximum(clear.max(axis=1) + 1.5, roundabouts.get(node, -8) + 8)
+        setback[arms[:, 0], arms[:, 1]] = np.maximum(clear.max(axis=1), roundabouts.get(node, -8) + 8)
     setback = np.minimum(np.maximum(setback, 6.0), 0.35 * lengths[:, None])
     trims = zip(streets, setback, lengths, strict=True)
     lines = [substring(LineString(s), a, length - b) for s, (a, b), length in trims]
@@ -518,6 +528,21 @@ def street_geometry(
     mouths = np.stack((first - across, first + across, last - behind, last + behind), axis=1)
     corners = [np.concatenate((mouths[edges[:, 0] == n, :2], mouths[edges[:, 1] == n, 2:])) for n in range(len(nodes))]
     junctions = [MultiPoint(c.reshape(-1, 2)).convex_hull for c in corners]
+    # The hull cuts the outside of a bend short; each junction also reaches the point where the kerbs of two
+    # neighbouring arms meet.
+    for node in range(len(nodes)):
+        arms = np.argwhere(edges == node)
+        out = outward[arms[:, 0], arms[:, 1]]
+        order = np.argsort(np.arctan2(out[:, 1], out[:, 0]))
+        left = mouths[arms[:, 0], np.where(arms[:, 1] == 0, 1, 2)]
+        right = mouths[arms[:, 0], np.where(arms[:, 1] == 0, 0, 3)]
+        for a, b in zip(order, np.roll(order, -1), strict=True):
+            if a == b or abs(out[a, 0] * out[b, 1] - out[a, 1] * out[b, 0]) < 0.05:
+                continue
+            reach = np.linalg.solve(np.column_stack((out[a], -out[b])), left[a] - right[b])
+            if reach.min() > 0:
+                corner = Polygon([left[a], left[a] - reach[0] * out[a], right[b]])
+                junctions[node] = junctions[node].union(corner)
     # Car lanes sit next to the divider; a bus or bike lane runs along the kerb.
     polylines, records = {}, []
     for edge, direction in product(range(count), range(2)):
@@ -556,15 +581,99 @@ def street_geometry(
             if typed[edge, direction]
         ]
         markings += [(kind, LineString(offset(lines[edge], shift))) for shift, kind in offsets]
-    roads = [line.buffer(h, cap_style="flat", join_style="mitre") for line, h in zip(lines, half, strict=True)]
+    # Bends and lane ends take more room than the straight band: add the path of the largest vehicle on each lane.
+    roads = [[line.buffer(h, cap_style="flat", join_style="mitre")] for line, h in zip(lines, half, strict=True)]
+    for lane_id, edge, _, kind, *_ in records:
+        if kind != BIKE:
+            roads[edge].append(swept(polylines[lane_id].polyline[:, :2]))
+    roads = [shapely.union_all(parts) for parts in roads]
     return polylines, records, roads, junctions, lines, half, markings
 
 
+def rounded(line: np.ndarray) -> np.ndarray:
+    # Each corner of a street becomes an arc that takes at most half of the two segments it joins.
+    step = np.diff(line, axis=0)
+    length = np.linalg.norm(step, axis=1)
+    unit = step / length[:, None]
+    parts = [line[:1]]
+    for k in range(1, len(line) - 1):
+        cos = unit[k - 1] @ unit[k]
+        reach = min(BEND_RADIUS * np.sqrt((1 - cos) / (1 + cos)), length[k - 1] / 2, length[k] / 2)
+        corner = turn_curve(line[k] - reach * unit[k - 1], line[k] + reach * unit[k], unit[k - 1], unit[k])
+        parts.append(corner if reach > 0.5 else line[k : k + 1])
+    curve = np.vstack((*parts, line[-1:]))
+    return curve[np.r_[True, np.linalg.norm(np.diff(curve, axis=0), axis=1) > 1e-6]]
+
+
+def tightest(path: np.ndarray) -> float:
+    # The smallest radius along a polyline: the length driven per radian turned at each vertex.
+    step = np.diff(path, axis=0)
+    turned = np.abs(np.diff(np.unwrap(np.arctan2(step[:, 1], step[:, 0]))))
+    driven = (np.linalg.norm(step[:-1], axis=1) + np.linalg.norm(step[1:], axis=1)) / 2
+    return float((driven / np.maximum(turned, 1e-9)).min(initial=np.inf))
+
+
+def swept(path: np.ndarray) -> Any:
+    # The ground the largest vehicle covers, with its margin, when a point between its rear axle and its centre follows
+    # the lane and it heads along each segment in turn. The lane is first simplified as process_polylines writes it,
+    # because coarser segments swing the vehicle wider.
+    path = np.asarray(LineString(path).simplify(TOLERANCE).coords)
+    front, rear = 0.8 * VEHICLE_LENGTH + KERB_MARGIN, 0.5 * VEHICLE_LENGTH + KERB_MARGIN
+    half = VEHICLE_WIDTH / 2 + KERB_MARGIN
+    ahead = np.diff(path, axis=0)
+    ahead /= np.linalg.norm(ahead, axis=1)[:, None]
+    across = np.column_stack((-ahead[:, 1], ahead[:, 0])) * half
+    box = np.stack([x * ahead + y * across for x, y in ((front, 1), (front, -1), (-rear, -1), (-rear, 1))], axis=1)
+    start, end = path[:-1, None] + box, path[1:, None] + box
+    # One hull per segment the vehicle moves along, and one per vertex it turns about.
+    hulls = np.concatenate((np.concatenate((start, end), axis=1), np.concatenate((end[:-1], start[1:]), axis=1)))
+    return shapely.union_all(shapely.convex_hull(shapely.multipoints(hulls)))
+
+
 def turn_curve(a: np.ndarray, b: np.ndarray, heading_a: np.ndarray, heading_b: np.ndarray) -> np.ndarray:
+    # Where the two headings meet ahead of both ends: straight in, one arc of the largest radius that fits, straight
+    # out. A cubic curve between the same ends turns up to twice as tightly.
+    cross = heading_a[0] * heading_b[1] - heading_a[1] * heading_b[0]
+    if abs(cross) > 0.05:
+        reach = np.linalg.solve(np.column_stack((heading_a, heading_b)), b - a)
+        if reach.min() > 0.5:
+            angle = np.arctan2(abs(cross), heading_a @ heading_b)
+            radius = reach.min() / np.tan(angle / 2)
+            inward = np.sign(cross) * np.array([-heading_a[1], heading_a[0]])
+            start = a + (reach[0] - reach.min()) * heading_a
+            t = np.linspace(0, angle, int(np.ceil(angle / np.deg2rad(4))) + 1)[:, None]
+            arc = start + radius * ((1 - np.cos(t)) * inward + np.sin(t) * heading_a)
+            curve = np.vstack((a, arc, b))
+            return curve[np.r_[True, np.linalg.norm(np.diff(curve, axis=0), axis=1) > 1e-6]]
     handle = np.linalg.norm(b - a) * 0.45
     t = np.linspace(0, 1, 32)[:, None]
     curve = (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * (a + heading_a * handle)
     return curve + 3 * (1 - t) * t**2 * (b - heading_b * handle) + t**3 * b
+
+
+def steerable_turns(
+    turns: list[tuple[int, int, LaneType]], curves: list[np.ndarray], hops: list[tuple[int, int]], count: int
+) -> np.ndarray:
+    # The largest vehicle cannot steer the tightest car turns, mostly hairpins between streets that meet at a sharp
+    # angle. Drop them, tightest first, where the lane keeps another exit and every car lane still reaches every other
+    # over the turns and the given hops between street lanes.
+    ends = np.array([pair[:2] for pair in turns])
+    car = np.array([kind == CAR for *_, kind in turns])
+    radius = np.where(car, [tightest(curve) for curve in curves], np.inf)
+    keep = np.ones(len(turns), dtype=bool)
+
+    def pieces() -> int:
+        pairs = np.array([*hops, *ends[keep & car]])
+        graph = csr_matrix((np.ones(len(pairs)), (pairs[:, 0], pairs[:, 1])), shape=(count, count))
+        return connected_components(graph, directed=True, connection="strong")[0]
+
+    whole = pieces()
+    for k in np.argsort(radius)[: np.count_nonzero(radius < STEERABLE)]:
+        if (ends[keep & car, 0] == ends[k, 0]).sum() < 2:
+            continue
+        keep[k] = False
+        keep[k] = pieces() > whole
+    return keep
 
 
 def junction_lanes(
@@ -621,15 +730,22 @@ def junction_lanes(
             target = groups[(edge, direction, kind)][0]
             cars = [groups[(e, d, CAR)][0] for e, d in sorted(arrive.get((node, CAR), ())) if e != edge]
             turns.append((min(cars, key=lambda i: abs(turn(i, target))), target, kind))
+    ends = [(polylines[a].polyline[-1, :2], polylines[b].polyline[0, :2], finish[a], begin[b]) for a, b, _ in turns]
+    curves = [turn_curve(*end) for end in ends]
+    hops = [(i, j) for i, p in polylines.items() for j in [*p.left_neighbor, *p.right_neighbor]]
+    for node in roundabouts:
+        into = [i for approach in arrive.get((node, CAR), ()) for i in groups[(*approach, CAR)]]
+        hops += product(into, [i for exit_ in depart.get((node, CAR), ()) for i in groups[(*exit_, CAR)]])
+    keep = steerable_turns(turns, curves, hops, len(polylines))
+    turns = [pair for pair, kept in zip(turns, keep, strict=True) if kept]
+    curves = [curve for curve, kept in zip(curves, keep, strict=True) if kept]
     first = len(polylines)
     exits = {key: [] for key in polylines}
     entries = {key: [] for key in polylines}
     connectors = {}
-    for turn_id, (source, target, kind) in enumerate(turns, first):
-        a, b = polylines[source].polyline[-1, :2], polylines[target].polyline[0, :2]
+    for turn_id, ((source, target, kind), curve) in enumerate(zip(turns, curves, strict=True), first):
         limit = min(polylines[source].speed_limit_mps, polylines[target].speed_limit_mps)
         limit = limit if abs(turn(source, target)) < np.pi / 6 else min(limit, 20 / 3.6)
-        curve = turn_curve(a, b, finish[source], begin[target])
         connectors[turn_id] = lane(curve, limit, kind, entry_lanes=[source], exit_lanes=[target], in_junction=True)
         # Car lanes never list bus or bike connectors, so car routing stays on car lanes.
         if polylines[source].type == kind:
@@ -639,7 +755,10 @@ def junction_lanes(
     linked = {key: replace(value, entry_lanes=entries[key], exit_lanes=exits[key]) for key, value in polylines.items()}
     linked.update(connectors)
     # Include the swept lane width in the junction pavement, including acute corner turns.
-    footprints = [LineString(c.polyline[:, :2]).buffer(0.9 if c.type == BIKE else 1.7) for c in connectors.values()]
+    footprints = [
+        LineString(c.polyline[:, :2]).buffer(0.9) if c.type == BIKE else swept(c.polyline[:, :2])
+        for c in connectors.values()
+    ]
     junctions = [p for node, p in enumerate(junctions) if node not in roundabouts]
     return linked, shapely.union_all([*junctions, *footprints], grid_size=0.001)
 
@@ -682,10 +801,9 @@ def roundabout_lanes(
         linked[first + index] = lane(
             arc, 15 / 3.6, entry_lanes=[first + (index - 1) % count], exit_lanes=[first + next_index], in_junction=True
         )
-    footprints = []
+    footprints = [swept(linked[first + index].polyline[:, :2]) for index in range(count)]
     yields = []
     outer = Point(center).buffer(radius + 1.9, quad_segs=64)
-    island = Point(center).buffer(radius - 1.9, quad_segs=64)
     for index, (_, k) in enumerate(ports):
         lane_id, _, entering = arms[k]
         hub = (radius + bend[k]) * np.array([np.cos(theta[k]), np.sin(theta[k])])
@@ -701,8 +819,11 @@ def roundabout_lanes(
         linked[connector] = lane(curve, 15 / 3.6, entry_lanes=[source], exit_lanes=[target], in_junction=True)
         linked[source] = replace(linked[source], exit_lanes=[*linked[source].exit_lanes, connector])
         linked[target] = replace(linked[target], entry_lanes=[*linked[target].entry_lanes, connector])
-        footprints.append(LineString(curve).buffer(1.75))
-    pavement = shapely.union_all([outer.difference(island), *footprints], grid_size=0.001).difference(island)
+        footprints.append(swept(curve))
+    # A long vehicle swings over the middle on its way in, so the island keeps clear of the vehicle paths.
+    paths = shapely.union_all(footprints)
+    island = Point(center).buffer(min(radius - 1.9, Point(center).distance(paths)), quad_segs=64)
+    pavement = shapely.union_all([outer.difference(island), paths], grid_size=0.001).difference(island)
     return linked, pavement, island, yields
 
 
@@ -770,9 +891,10 @@ def streetscape(
     pavement = shapely.union_all([pavement, *lots, *driveways], grid_size=0.001)
     # Close hairline gaps, so kerb parking joins its street instead of becoming a kerbed island, and fill the
     # specks left between turn paths; real islands are larger.
-    pavement = pavement.buffer(0.25, join_style="mitre").buffer(-0.25, join_style="mitre")
-    specks = [Polygon(ring) for part in shapely.get_parts(pavement) for ring in part.interiors]
-    pavement = shapely.union_all([pavement, *[speck for speck in specks if speck.area < 20]], grid_size=0.001)
+    closed = pavement.buffer(0.25, join_style="mitre").buffer(-0.25, join_style="mitre")
+    specks = [Polygon(ring) for part in shapely.get_parts(closed) for ring in part.interiors]
+    # Mitred joins sharpen the tips of blocks; the union keeps those tips out of the pavement they would cut.
+    pavement = shapely.union_all([pavement, closed, *[speck for speck in specks if speck.area < 20]], grid_size=0.001)
     surfaces += [(MapLayer.CARPARK, p) for p in surface_parts(shapely.union_all(parking, grid_size=0.001)) + lots]
     surfaces += [(MapLayer.GENERIC_DRIVABLE, p) for p in driveways]
     sidewalks = pavement.buffer(2.2, join_style="round").difference(pavement).difference(islands)
@@ -908,10 +1030,10 @@ def generate_town(size: float = 500.0, seed: int = 0) -> PufferScenario:
             scenario_length=1,
             dt=0.1,
             location="synthetic_europe",
-            map_version="town-v3",
+            map_version="town-v4",
         ),
     )
-    process_polylines(scenario)
+    process_polylines(scenario, area_threshold=TOLERANCE)
     interpolate_all_polygons(scenario, tolerance=0.1)
     rules = intersection_rules(nodes, edges, outward, major, stroke, records, polylines, roundabouts, profile, rng)
     phases = {}

@@ -43,6 +43,15 @@ At the extremes, generated towns run a little denser and their junctions a littl
 sharper than the measured windows. Approach setbacks grow with the width and angle of
 the crossing streets.
 
+Streets fit the largest vehicle Macadam spawns in evaluation, 5.5 m by 2.5 m. Its rear
+axle follows the lane, so its nose swings wide in a turn. Kerbs stay at least 1.8 m from
+the centre of a car lane, and the pavement covers the path of that vehicle on every car
+lane. Turns are single arcs. A junction corner has a 4.5 m kerb radius where its streets
+are long enough, and a bend inside a street has a 12 m radius. A car turn tighter than
+the 4.2 m turning radius of that vehicle is left out when its lane has another exit and
+all car lanes still reach each other. A roundabout island keeps clear of the vehicle
+paths, so it is smaller where an arm enters on a tight bend.
+
 Major streets get 50 km/h, two or three lanes per direction with lane changes, and bus
 lanes, each in its measured share. Other streets use 30 km/h, with some 20 km/h shared
 zones. Right turns leave from the kerb lane and left turns from the inner lane;
