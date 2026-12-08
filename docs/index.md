@@ -120,6 +120,11 @@ removes a vehicle that reaches a lane without successor. The `nuplan-map` preset
 it and keeps 44–66% of the lane length of each city. Scenes need the lanes their
 logged agents drive on, so use it on static maps only.
 
+The road edges and lines of a dropped street end 15 m from the nearest kept car lane,
+and a new edge closes the street there, so a vehicle that leaves the kept lanes
+crosses an edge. Where a kept kerb already separates the street, such as the median
+of a dropped carriageway, no closing edge is added. Distances count car lanes only.
+
 Static maps carry junction and phase IDs for their traffic lights and no light states:
 Macadam generates the states. Facing approaches of a junction share a phase ID, so left
 turns are unprotected. Where the source names no junction for a light, as in nuPlan, a

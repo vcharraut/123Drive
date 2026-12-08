@@ -4,6 +4,7 @@ from typing import Any
 from bin_factory import loader, schema
 from bin_factory.conversion.geometry import interpolate_all_polygons, process_polylines, reverse_road_edges
 from bin_factory.conversion.sanitize import (
+    cap_dropped_streets,
     clean_map,
     drop_dead_end_lanes,
     drop_duplicate_lines,
@@ -62,7 +63,9 @@ def prepare_scenario(py123d_data: Any, settings: ConversionSettings) -> schema.P
     drop_duplicate_lines(scenario.polylines)
     interpolate_all_polygons(scenario, tolerance=settings.area_threshold)
     if settings.drop_dead_ends:
-        log.info("dead ends: %d lanes dropped", drop_dead_end_lanes(scenario.polylines))
+        dropped = list(drop_dead_end_lanes(scenario.polylines).values())
+        caps = cap_dropped_streets(scenario, dropped, settings.edge_max_segment_length)
+        log.info("dead ends: %d lanes dropped, %d streets capped", len(dropped), caps)
     prune_invalid_map_elements(scenario, extras)
     if settings.infer_traffic_lights:
         infer_traffic_lights(scenario, extras)

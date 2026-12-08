@@ -19,6 +19,15 @@ HOOK_MIN_TURN = np.radians(30.0)
 NEIGHBOR_MIN_OVERLAP = 10.0  # Metres a neighbour must run alongside a lane, capped at half the shorter lane
 NEIGHBOR_GAP = (1.5, 6.0)  # Lateral distance range in metres of a neighbour centerline
 NEIGHBOR_MAX_ANGLE = np.radians(25.0)
+STREET_CAP_DISTANCE = 15.0  # Metres from a kept lane where a dropped street is closed; most nuPlan kerbs lie closer
+DROPPED_STREET_REACH = 30.0  # Metres from a dropped lane within which a road edge belongs to its street or forecourt
+CAP_OVERLAP = 0.5  # Metres a cap runs past the drivable surfaces, so it meets the kerbs of the street it closes
+DRIVABLE_SURFACES = (
+    puffer_types.MapLayer.LANE_GROUP,
+    puffer_types.MapLayer.INTERSECTION,
+    puffer_types.MapLayer.GENERIC_DRIVABLE,
+    puffer_types.MapLayer.CARPARK,
+)
 
 
 def clean_map(polylines: dict[int, schema.RoadPolyline]) -> None:
@@ -36,8 +45,8 @@ def clean_map(polylines: dict[int, schema.RoadPolyline]) -> None:
     drop_duplicate_lines(polylines)
 
 
-def drop_dead_end_lanes(polylines: dict[int, schema.RoadPolyline]) -> int:
-    """Keep the largest set of drivable lanes that a vehicle never has to leave, in place, and count the lanes dropped.
+def drop_dead_end_lanes(polylines: dict[int, schema.RoadPolyline]) -> dict[int, schema.RoadPolyline]:
+    """Keep the largest set of drivable lanes that a vehicle never has to leave, in place, and return the lanes dropped.
 
     In that set every lane has a successor, and every lane reaches every other over successors and lane changes. A lane
     outside it leads to a lane without successor, where the simulator removes the vehicle. Use it on static maps: a
@@ -61,13 +70,93 @@ def drop_dead_end_lanes(polylines: dict[int, schema.RoadPolyline]) -> int:
         keep = {i for i, k in index.items() if labels[k] == largest}
         keep = {i for i in keep if any(j in keep for j in lanes[i].exit_lanes)}
     kept = {i: i for i in polylines if i not in lanes or i in keep}
-    dropped = len(polylines) - len(kept)
+    dropped = {i: lane for i, lane in lanes.items() if i not in keep}
     for element_id in list(polylines):
         if element_id in kept:
             polylines[element_id] = remap_element_refs(polylines[element_id], kept)
         else:
             del polylines[element_id]
     return dropped
+
+
+def cap_dropped_streets(scenario: schema.PufferScenario, dropped: list[schema.RoadPolyline], step: float) -> int:
+    """Cut the road edges and lines of the streets of `dropped` lanes and close those streets, in place; count the caps.
+
+    Edge and road-line parts within DROPPED_STREET_REACH of a dropped lane and farther than STREET_CAP_DISTANCE from
+    every kept drivable lane go. A cap runs along that distance across the drivable surfaces, with the kept side on its
+    left like the other edges, so a vehicle that leaves the kept lanes into a dropped street crosses a road edge. A cap
+    part that a kept edge already separates from the kept lanes, such as along the median of a dropped carriageway, is
+    left out.
+    """
+    lines = {i: e.polyline for i, e in scenario.polylines.items() if e.polyline is not None}
+    kept = [lines[i][:, :2] for i, e in scenario.polylines.items() if e.is_lane and e.type in GRAPH_LANE_TYPES]
+    if not dropped or not kept:
+        return 0
+    kept_lanes = shapely.MultiLineString(kept)
+    reach = shapely.orient_polygons(kept_lanes.buffer(STREET_CAP_DISTANCE))
+    near_dropped = shapely.MultiLineString([cast("np.ndarray", lane.polyline)[:, :2] for lane in dropped])
+    near_dropped = near_dropped.buffer(DROPPED_STREET_REACH)
+    gone = near_dropped.difference(reach)
+    edges = {i: lines[i] for i, e in scenario.polylines.items() if e.is_edge and i in lines}
+    heights = shapely.STRtree(shapely.points(np.vstack(list(edges.values()))[:, :2]))
+    edge_z = np.vstack(list(edges.values()))[:, 2]
+
+    new_elements = []
+    for element_id, element in list(scenario.polylines.items()):
+        if not (element.is_edge or element.is_line) or element_id not in lines:
+            continue
+        line = shapely.LineString(lines[element_id])
+        if line.intersects(gone):
+            del scenario.polylines[element_id]
+            # shapely interpolates the height at the cuts
+            pieces = [p for p in shapely.get_parts(line.difference(gone)) if p.length > step / 2]
+            new_elements += [dataclasses.replace(element, polyline=np.asarray(p.coords)) for p in pieces]
+    kept_edges = shapely.STRtree(
+        [shapely.LineString(lines[i][:, :2]) for i, e in scenario.polylines.items() if e.is_edge and i in lines]
+        + [shapely.LineString(cast("np.ndarray", e.polyline)[:, :2]) for e in new_elements if e.is_edge]
+    )
+
+    road = shapely.union_all(
+        [
+            shapely.Polygon(s.polygon[:, :2]).buffer(0)
+            for s in scenario.surfaces.values()
+            if s.layer in DRIVABLE_SURFACES
+        ]
+    )
+    caps = reach.boundary.intersection(road.buffer(CAP_OVERLAP)).intersection(near_dropped)
+    count = 0
+    for cap in shapely.get_parts(shapely.line_merge(caps)):
+        if cap.geom_type != "LineString":
+            continue
+        xy = np.asarray(cap.segmentize(step).coords)
+        # A vertex is shielded when the way to its nearest kept lane crosses a kept edge
+        ways = shapely.shortest_line(shapely.points(xy), kept_lanes)
+        shielded = np.zeros(len(xy), dtype=bool)
+        shielded[kept_edges.query(ways, predicate="intersects")[0]] = True
+        open_ = ~shielded  # with the shielded vertex next to an open one, which meets the kerb
+        open_[1:] |= ~shielded[:-1]
+        open_[:-1] |= ~shielded[1:]
+        for run in np.split(np.arange(len(xy)), np.flatnonzero(np.diff(open_.astype(int))) + 1):
+            piece = xy[run]
+            if not open_[run[0]] or len(run) < 2 or shapely.LineString(piece).length <= 1:
+                continue
+            a, b = piece[0], piece[1]
+            left = (a + b) / 2 + 0.1 * np.array([a[1] - b[1], b[0] - a[0]]) / np.linalg.norm(b - a)
+            if not reach.contains(shapely.Point(left)):
+                piece = piece[::-1]
+            z = edge_z[heights.query_nearest(shapely.points(piece), all_matches=False)[1]]
+            new_elements.append(
+                schema.RoadPolyline(
+                    layer=int(puffer_types.MapLayer.ROAD_EDGE),
+                    type=int(puffer_types.RoadEdgeType.ROAD_EDGE_BOUNDARY),
+                    polyline=np.column_stack([piece, z]),
+                )
+            )
+            count += 1
+
+    next_id = max([*scenario.polylines, *scenario.surfaces], default=-1) + 1
+    scenario.polylines.update({next_id + k: element for k, element in enumerate(new_elements)})
+    return count
 
 
 def prune_invalid_map_elements(scenario: schema.PufferScenario, extras: schema.ExtractionExtras | None = None) -> None:

@@ -1,7 +1,12 @@
 import numpy as np
 
 from bin_factory import puffer_types, schema
-from bin_factory.conversion.sanitize import clean_map, drop_dead_end_lanes, prune_invalid_map_elements
+from bin_factory.conversion.sanitize import (
+    cap_dropped_streets,
+    clean_map,
+    drop_dead_end_lanes,
+    prune_invalid_map_elements,
+)
 
 
 def _road(points, layer=puffer_types.MapLayer.LANE, kind=puffer_types.LaneType.SURFACE_STREET, **fields):
@@ -70,12 +75,69 @@ def test_drop_dead_end_lanes_keeps_the_largest_loop_without_dead_ends():
         ),
     }
 
-    assert drop_dead_end_lanes(map_) == 6
+    assert set(drop_dead_end_lanes(map_)) == {4, 5, 6, 7, 8, 9}
 
     assert set(map_) == {1, 2, 3, 10, 11}
     assert map_[1].exit_lanes == [2]
     assert map_[2].right_neighbor == [3]
     assert map_[10].exit_lanes == []
+
+
+def test_cap_dropped_streets_cuts_the_kerbs_and_lines_of_a_dropped_side_street_and_closes_it():
+    def kerb(points):
+        points = np.asarray(points, dtype=np.float64)
+        return _road(
+            points[:, :2], layer=puffer_types.MapLayer.ROAD_EDGE, kind=puffer_types.RoadEdgeType.ROAD_EDGE_BOUNDARY
+        )
+
+    def surface(x0, y0, x1, y1):
+        corners = [[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0], [x0, y0, 0]]
+        return schema.RoadSurface(layer=int(puffer_types.MapLayer.LANE_GROUP), polygon=np.array(corners, dtype=float))
+
+    # A main road along y = 0 that loops on itself, a side street north from x = 50 that ends nowhere, and beyond the
+    # median kerb at y = -5 a dropped carriageway: the median already closes it, so it gets no cap.
+    map_ = {
+        1: _road([[0, 0], [100, 0]], exit_lanes=[1]),
+        2: _road([[50, 5], [50, 60]]),
+        3: kerb([[100, -5], [0, -5]]),  # kerbs run with the road on their left
+        4: kerb([[0, 5], [45, 5]]),
+        5: kerb([[55, 5], [100, 5]]),
+        6: kerb([[45, 5], [45, 60]]),
+        7: kerb([[55, 60], [55, 5]]),
+        8: kerb([[0, 200], [10, 200]]),  # far from every lane: stays
+        11: _road([[100, -20], [0, -20]]),
+        12: kerb([[0, -30], [100, -30]]),
+        14: _road(
+            [[50, 5], [50, 60]], layer=puffer_types.MapLayer.ROAD_LINE, kind=puffer_types.RoadLineType.DASHED_YELLOW
+        ),
+        15: _road(
+            [[0, -25], [100, -25]], layer=puffer_types.MapLayer.ROAD_LINE, kind=puffer_types.RoadLineType.DASHED_WHITE
+        ),
+    }
+    scenario = _scenario(map_)
+    scenario.surfaces = {9: surface(0, -5, 100, 5), 10: surface(45, 5, 55, 60), 13: surface(0, -30, 100, -5)}
+
+    dropped = drop_dead_end_lanes(map_)
+    original = dict(map_)  # dropping rebuilds the kept elements
+    assert cap_dropped_streets(scenario, list(dropped.values()), step=1.0) == 1
+
+    assert set(dropped) == {2, 11}
+    remaining = [id(element) for element in map_.values()]
+    assert all(id(original[i]) in remaining for i in (3, 4, 5, 8))
+    assert not any(id(original[i]) in remaining for i in (6, 7, 12, 14, 15))  # cut or gone
+    added = [element for element in map_.values() if id(element) not in {id(e) for e in original.values()}]
+    (line,) = (element for element in added if element.is_line)  # the side street's line, up to the cap
+    assert line.type == puffer_types.RoadLineType.DASHED_YELLOW
+    assert line.polyline[:, :2].tolist() == [[50, 5], [50, 15]]
+    new = [element.polyline for element in added if element.is_edge]
+    kerbs = sorted((p for p in new if np.ptp(p[:, 0]) < 1e-6), key=lambda p: p[0, 0])
+    assert [(p[0, 0], p[:, 1].min(), p[:, 1].max()) for p in kerbs] == [(45, 5, 15), (55, 5, 15)]
+    (cap,) = (p for p in new if np.ptp(p[:, 0]) > 1e-6)
+    assert np.allclose(cap[:, 1], 15)
+    assert cap[0, 0] > cap[-1, 0]  # heading west, the kept road lies on its left
+    assert cap[:, 0].min() <= 45
+    assert cap[:, 0].max() >= 55
+    assert np.abs(np.diff(cap[:, 0])).max() <= 1.0 + 1e-9
 
 
 def test_clean_map_drops_distant_or_unknown_links_and_infers_undefined_types():
