@@ -4,6 +4,9 @@ from bin_factory import puffer_types, schema
 from bin_factory.log_context import log
 
 
+ZONE_HEADING_MAX_DIST_M = 2.0  # a controlled lane passing closer than this to the zone centre gives its heading
+
+
 def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.ExtractionExtras) -> None:
     map_data = scenario.map
     scenario_length = scenario.metadata.scenario_length
@@ -71,6 +74,7 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
             continue
         try:
             heading = _compute_heading_from_incoming_lanes(controlled_lane, lanes_by_id)
+            heading = _heading_at_stop_zone(element_data.polygon, controlled_lanes, lanes_by_id, heading)
             stop_line = _stop_line_from_polygon(element_data.polygon, heading)
         except ValueError as exc:
             log.warning("lane=%s: malformed stop zone, skipping: %s", controlled_lane_id, exc)
@@ -164,6 +168,35 @@ def _compute_heading_from_incoming_lanes(lane: schema.MapElement, lanes_by_id: d
         return float(np.arctan2(dxy[1], dxy[0]))
 
     return float(np.arctan2(np.mean(np.sin(headings)), np.mean(np.cos(headings))))
+
+
+def _heading_at_stop_zone(
+    polygon: np.ndarray, controlled_lanes: list[int], lanes_by_id: dict[int, schema.MapElement], fallback: float
+) -> float:
+    """Travel direction of the controlled lanes where they pass through the zone; a zone deep inside a curved
+    connector would otherwise get the entry direction and a stop line cut short by the wrong perpendicular."""
+    polygon = np.asarray(polygon, dtype=np.float64)
+    if polygon.ndim != 2 or len(polygon) == 0:
+        return fallback
+    center = polygon[:, :2].mean(axis=0)
+    directions = []
+    for lane_id in controlled_lanes:
+        lane = lanes_by_id.get(lane_id)
+        if lane is None or lane.polyline is None:
+            continue
+        polyline = np.asarray(lane.polyline, dtype=np.float64)[:, :2]
+        if len(polyline) < 2:
+            continue
+        starts, segments = polyline[:-1], polyline[1:] - polyline[:-1]
+        lengths_sq = np.maximum((segments**2).sum(axis=1), 1e-9)
+        t = np.clip(((center - starts) * segments).sum(axis=1) / lengths_sq, 0.0, 1.0)
+        distances = np.linalg.norm(starts + t[:, None] * segments - center, axis=1)
+        nearest = int(np.argmin(distances))
+        if distances[nearest] <= ZONE_HEADING_MAX_DIST_M:
+            directions.append(np.arctan2(segments[nearest, 1], segments[nearest, 0]))
+    if not directions:
+        return fallback
+    return float(np.arctan2(np.mean(np.sin(directions)), np.mean(np.cos(directions))))
 
 
 def _lane_width_from_boundaries(left_boundary: np.ndarray, right_boundary: np.ndarray) -> float:

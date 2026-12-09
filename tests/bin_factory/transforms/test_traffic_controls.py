@@ -133,3 +133,59 @@ def test_static_traffic_light_keeps_only_uncovered_lanes():
 
     assert [control["controlled_lanes"] for control in scenario.traffic_controls] == [[1], [2]]
     assert scenario.traffic_controls[1]["states"] == [puffer_types.TLState.UNKNOWN] * 5
+
+
+def _light_zone(polygon, controlled_lanes):
+    return schema.StopZone(
+        type=int(puffer_types.TCType.TRAFFIC_LIGHT),
+        polygon=np.array(polygon, dtype=np.float64),
+        controlled_lanes=controlled_lanes,
+    )
+
+
+def test_stop_zone_inside_a_curved_connector_takes_the_local_heading():
+    # lane 1 runs east, lane 2 is a quarter-circle connector (radius 20) turning north; the zone sits 45 degrees in,
+    # where the connector heads north-east, as a 0.5 m band across the lane there.
+    angles = np.linspace(-np.pi / 2, 0.0, 30)
+    connector = np.column_stack([20 * np.cos(angles), 20 + 20 * np.sin(angles), np.zeros_like(angles)])
+    lanes = {
+        1: _lane(puffer_types.LaneType.SURFACE_STREET, [[-10, 0, 0], [0, 0, 0]]),
+        2: _lane(puffer_types.LaneType.SURFACE_STREET, connector),
+    }
+    lanes[1].exit_lanes, lanes[2].entry_lanes = [2], [1]
+    mid = np.array([20 * np.cos(-np.pi / 4), 20 + 20 * np.sin(-np.pi / 4)])
+    along, across = np.array([1.0, 1.0]) / np.sqrt(2), np.array([-1.0, 1.0]) / np.sqrt(2)
+    corners = [
+        mid - 0.25 * along - 1.75 * across,
+        mid + 0.25 * along - 1.75 * across,
+        mid + 0.25 * along + 1.75 * across,
+        mid - 0.25 * along + 1.75 * across,
+    ]
+    scenario = _scenario(lanes)
+    extras = schema.ExtractionExtras(stop_zones=[_light_zone([[x, y, 0.0] for x, y in corners], [2])])
+
+    process_traffic_controls(scenario, extras)
+
+    (control,) = scenario.traffic_controls
+    assert abs(control["heading"] - np.pi / 4) < 0.05  # the local tangent, not the eastbound entry direction
+    stop_line = np.asarray(control["stop_line"], dtype=np.float64)
+    assert abs(np.linalg.norm(stop_line[1, :2] - stop_line[0, :2]) - 3.5) < 0.1  # spans the whole band
+    np.testing.assert_allclose(stop_line[:, :2].mean(axis=0), mid, atol=0.05)
+
+
+def test_stop_zone_at_the_lane_entry_keeps_the_entry_heading():
+    lanes = {
+        1: _lane(puffer_types.LaneType.SURFACE_STREET, [[-10, 0, 0], [0, 0, 0]]),
+        2: _lane(puffer_types.LaneType.SURFACE_STREET, [[0, 0, 0], [10, 0, 0]]),
+    }
+    lanes[1].exit_lanes, lanes[2].entry_lanes = [2], [1]
+    scenario = _scenario(lanes)
+    extras = schema.ExtractionExtras(
+        stop_zones=[_light_zone([[0, -1.75, 0], [0.5, -1.75, 0], [0.5, 1.75, 0], [0, 1.75, 0]], [2])]
+    )
+
+    process_traffic_controls(scenario, extras)
+
+    (control,) = scenario.traffic_controls
+    assert abs(control["heading"]) < 1e-6
+    np.testing.assert_allclose(np.asarray(control["stop_line"])[:, :2].mean(axis=0), [0.25, 0.0], atol=1e-6)
