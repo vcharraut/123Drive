@@ -21,6 +21,7 @@ uv run convert --preset nuplan --py123d_path /data/123d --output ./output
 | `--split_names NAME ...` | all | Exact split names |
 | `--log_names NAME ...` | all | Exact log names |
 | `--scene_uuids UUID ...` | all | Exact scene UUIDs |
+| `--scene_uuids_file PATH` | none | File of scene UUIDs, one per line, added to `--scene_uuids` |
 | `--num_scenes N` | all | Maximum number of scenes |
 | `--scenario_id_field FIELD` | `scene_uuid` | Metadata identity and filename component: scene_uuid, log_name, or location |
 | `--map_only` | off | Convert static maps without logs; automatic when selecting the opendrive dataset |
@@ -30,6 +31,7 @@ uv run convert --preset nuplan --py123d_path /data/123d --output ./output
 | Option | Default | Meaning |
 | --- | --- | --- |
 | `--duration_s SECONDS` | `0` | Scenario duration; zero keeps the full available scene |
+| `--history_s SECONDS` | `0` | History before each scene start, prepended to the scenario: with `--scene_uuids_file`, 1.5 and `--duration_s 5` give a NAVSIM navtest window |
 | `--dt SECONDS` | `0.1` | Target timestep |
 | `--workers N` | `0` | 0 uses 80% of CPUs; -1 uses all; 1 runs sequentially; positive N uses N workers |
 | `--chunk_target_scenes N` | `10000` | Scenes per conversion dispatch chunk |

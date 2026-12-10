@@ -5,7 +5,6 @@ import pathlib
 
 from py123d import api as py123d_api
 from py123d.api.map.arrow import arrow_map_api
-from py123d.api.scene.arrow import arrow_scene_api
 from py123d.api.scene.arrow.modalities import sync_utils
 from py123d.common import execution
 from py123d.common.utils import uuid_utils
@@ -21,6 +20,7 @@ def discover_scenes(
     log_names: list[str] | None = None,
     scene_uuids: list[str] | None = None,
     duration_s: float | None = None,
+    history_s: float | None = None,
     dt: float = 0.1,
     map_only: bool = False,
 ) -> list:
@@ -39,28 +39,40 @@ def discover_scenes(
         scene_uuids=scene_uuids,
         target_iteration_duration_s=dt,
         future_duration_s=duration_s,
+        history_duration_s=history_s,
         timestamp_threshold_s=duration_s,
         max_num_scenes=num_scenes,
         required_scene_modalities=["box_detections_se3:any"],
     )
     executor = execution.ProcessPoolExecutor(max_workers=workers) if workers > 1 else execution.SequentialExecutor()
     scenes = py123d_api.get_filtered_scenes(scene_filter=scene_filter, data_root=data_root, executor=executor)
+    if history_s:
+        # The scenario starts at the start of the history (e.g. 1.5 s before a NAVSIM token)
+        scenes = [_shift_start(s, -s.scene_metadata.num_history_iterations) for s in scenes]
     return [_skip_first_frame(s) if s.dataset == "nurec" and s.scene_metadata.initial_idx == 0 else s for s in scenes]
+
+
+def _shift_start(scene: py123d_api.SceneAPI, iterations: int) -> py123d_api.SceneAPI:
+    # Moves the scene start by `iterations` (negative: back over its history) and keeps its end; the scene keeps no
+    # history, as conversion reads only the current frame and the future.
+    cls, (log_dir, _, *other_args) = scene.__reduce__()
+    metadata = scene.scene_metadata
+    start = metadata.initial_idx + iterations * metadata.target_iteration_stride
+    start_uuid = sync_utils.get_sync_table(pathlib.Path(log_dir))["sync.uuid"][start].as_py()
+    metadata = dataclasses.replace(
+        metadata,
+        initial_uuid=uuid_utils.convert_to_str_uuid(start_uuid),
+        initial_idx=start,
+        num_future_iterations=metadata.num_future_iterations - iterations,
+        future_duration_s=metadata.future_duration_s - iterations * metadata.iteration_duration_s,
+        num_history_iterations=0,
+        history_duration_s=0.0,
+    )
+    return cls(log_dir, metadata, *other_args)
 
 
 def _skip_first_frame(scene: py123d_api.SceneAPI) -> py123d_api.SceneAPI:
     # PY123D-REPORT[nurec]: the 10 Hz grid starts one step before the second rig pose, so log frame 0 precedes the
     # first pose: the ego is extrapolated there and almost no track has started yet.
     # Start the scene at frame 1, keeping its end.
-    _, (log_dir, _, maps_root) = scene.__reduce__()
-    log_dir = pathlib.Path(log_dir)
-    metadata = scene.scene_metadata
-    start = metadata.initial_idx + metadata.target_iteration_stride
-    metadata = dataclasses.replace(
-        metadata,
-        initial_uuid=uuid_utils.convert_to_str_uuid(sync_utils.get_sync_table(log_dir)["sync.uuid"][start].as_py()),
-        initial_idx=start,
-        num_future_iterations=metadata.num_future_iterations - 1,
-        future_duration_s=metadata.future_duration_s - metadata.iteration_duration_s,
-    )
-    return arrow_scene_api.ArrowSceneAPI(log_dir, metadata, maps_root)
+    return _shift_start(scene, 1)

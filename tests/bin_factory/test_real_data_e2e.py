@@ -10,6 +10,8 @@ import pathlib
 import numpy as np
 import pytest
 import shapely
+from py123d.api.scene.arrow.modalities import sync_utils
+from py123d.common.utils import uuid_utils
 
 from bin_factory import loader, main, puffer_types, serialize
 from bin_factory.preparation import ConversionSettings, prepare_scenario
@@ -289,3 +291,26 @@ def test_map_only_convert_one_writes_parseable_bin(tmp_path, converted_map):
     assert len(bins) == 1
     assert bins[0].name == f"opendrive__{location}.bin"
     assert serialize.binary_to_scenario(bins[0].read_bytes()).polylines
+
+
+def test_history_starts_the_scene_before_its_uuid():
+    sync = sync_utils.get_sync_table(DATA_ROOT / "logs" / SPLIT / LOG_NAMES[0])
+    uuids = [uuid_utils.convert_to_str_uuid(u.as_py()) for u in sync["sync.uuid"]]
+    timestamps_us = sync["sync.timestamp_us"].to_pylist()
+    anchor = 20
+    scenes = loader.discover_scenes(
+        py123d_data_root=str(DATA_ROOT),
+        workers=1,
+        split_names=[SPLIT],
+        scene_uuids=[uuids[anchor]],
+        duration_s=5.0,
+        history_s=1.5,
+    )
+
+    assert len(scenes) == 1
+    scene = scenes[0]
+    # 1.5 s of history at 10 Hz: the scenario starts 15 frames before the anchor and ends 5 s after it
+    assert scene.scene_metadata.initial_uuid == uuids[anchor - 15]
+    assert scene.number_of_history_iterations == 0
+    assert scene.number_of_iterations == 15 + 1 + 50
+    assert [t.time_us for t in scene.get_all_iteration_timestamps()] == timestamps_us[anchor - 15 : anchor + 51]

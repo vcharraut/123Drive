@@ -43,6 +43,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--split_names", nargs="+", help="Split names to include such as nuplan-mini_val")
     parser.add_argument("--log_names", nargs="+", help="Log names to include")
     parser.add_argument("--scene_uuids", nargs="+", help="Scene UUIDs to include when debugging specific scenarios")
+    parser.add_argument("--scene_uuids_file", help="File of scene UUIDs, one per line, added to --scene_uuids")
     parser.add_argument(
         "--scenario_id_field",
         choices=["scene_uuid", "log_name", "location"],
@@ -50,6 +51,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="py123d attribute used as metadata.id and the readable filename component. Map-only uses 'location'.",
     )
     parser.add_argument("--duration_s", type=float, default=0.0, help="Duration of scenario in seconds")
+    parser.add_argument(
+        "--history_s",
+        type=float,
+        default=0.0,
+        help="Seconds of history before each scene start, prepended to the scenario (e.g. 1.5 for NAVSIM tokens)",
+    )
     parser.add_argument("--dt", type=float, default=DEFAULTS.dt, help="Iteration timestep in seconds")
     parser.add_argument("--map_only", action="store_true", help="Load map-only scenarios without logs")
     parser.add_argument(
@@ -217,6 +224,8 @@ def _convert_one(py123d_data: Any, output_dir: pathlib.Path, settings: Conversio
 
 
 def _validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> argparse.Namespace:
+    if args.scene_uuids_file:
+        args.scene_uuids = (args.scene_uuids or []) + pathlib.Path(args.scene_uuids_file).read_text().split()
     for attr in ("datasets", "split_types", "split_names", "log_names", "scene_uuids"):
         values = getattr(args, attr)
         cleaned = [v.strip() for v in (values or []) if v and v.strip()] or None
@@ -285,6 +294,7 @@ def main() -> int:
         log_names=args.log_names,
         scene_uuids=args.scene_uuids,
         duration_s=None if args.duration_s == 0.0 else args.duration_s,
+        history_s=None if args.history_s == 0.0 else args.history_s,
         dt=args.dt,
         map_only=args.map_only,
     )
