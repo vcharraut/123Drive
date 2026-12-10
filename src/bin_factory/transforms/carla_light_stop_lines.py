@@ -15,6 +15,7 @@ from importlib import resources
 import numpy as np
 
 from bin_factory import puffer_types, schema
+from bin_factory.log_context import log
 
 
 SCORED_POINTS_FILE = "data/carla_light_stop_points.json"
@@ -52,23 +53,34 @@ def align_carla_light_stop_lines(scenario: schema.PufferScenario, extras: schema
 
 
 def align_light_stop_lines(scenario: schema.PufferScenario, points: np.ndarray) -> None:
-    """points: (N, 5) scored stop points in the scenario frame (x, y, heading, in_junction, light id)."""
+    """points: (N, 5) scored stop points in the scenario frame (x, y, heading, in_junction, light id).
+    A light of the OpenDRIVE file that CARLA has no traffic-light actor for (Town13: one junction, 3 lights) has no
+    scored point: nothing is scored there, so its line stays where the conversion put it."""
     lanes = {element_id: element for element_id, element in scenario.map.items() if element.is_lane}
+    unscored = []
     for control in scenario.traffic_controls:
         if control["type"] != puffer_types.TCType.TRAFFIC_LIGHT:
             _align_heading_with_lanes(control, lanes)
             continue
         junction_lanes = list(control["controlled_lanes"])
-        _move_onto_scored_line(control, points, junction_lanes, lanes)
+        scored = _move_onto_scored_line(control, points, junction_lanes, lanes)
         _add_approach_lanes(control, lanes)
         _align_heading_with_lanes(control, lanes)
-        # the heading update turned the line about its middle, which moves the ends of a multi-lane line along the road
-        _move_onto_scored_line(control, points, junction_lanes, lanes)
+        if scored:
+            # the heading update turned the line about its middle, which moves the ends of a multi-lane line along
+            # the road
+            if not _move_onto_scored_line(control, points, junction_lanes, lanes):
+                raise ValueError(f"traffic light {control['id']}: its scored stop point is lost with the new heading")
+        else:
+            unscored.append(control["id"])
+    if unscored:
+        log.warning("traffic lights without a CARLA scored stop point, their stop lines are not moved: %s", unscored)
 
 
 def _move_onto_scored_line(
     control: dict, points: np.ndarray, junction_lanes: list[int], lanes: dict[int, schema.MapElement]
-) -> None:
+) -> bool:
+    """False (and no move) when no scored point lies at the control's stop line."""
     line = np.array(control["stop_line"], dtype=np.float64)
     along_dir = np.array([math.cos(control["heading"]), math.sin(control["heading"])])
     across_dir = np.array([-along_dir[1], along_dir[0]])
@@ -83,7 +95,7 @@ def _move_onto_scored_line(
         & (np.abs(along) <= MATCH_ALONG_MAX_M)
     )
     if not len(candidates):
-        raise ValueError(f"traffic light {control['id']}: no CARLA scored stop point at its stop line")
+        return False
     nearest_light = points[candidates[np.argmin(np.abs(along[candidates]))], POINT_LIGHT]
     light_points = candidates[points[candidates, POINT_LIGHT] == nearest_light]
     most_upstream = light_points[np.argmin(along[light_points])]
@@ -95,6 +107,7 @@ def _move_onto_scored_line(
         shift = min(shift, junction_entry - ENTRY_SETBACK_M)
     line[:, :2] += shift * along_dir
     control["stop_line"] = line
+    return True
 
 
 def _add_approach_lanes(control: dict, lanes: dict[int, schema.MapElement]) -> None:

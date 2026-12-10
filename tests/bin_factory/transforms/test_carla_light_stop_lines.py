@@ -116,6 +116,15 @@ def test_stop_sign_keeps_its_position():
     assert scenario.traffic_controls[0]["controlled_lanes"] == [2]
 
 
+def test_light_without_a_scored_point_keeps_its_line_and_gets_its_approach_lanes():
+    # Town13: the OpenDRIVE file has lights at one junction that CARLA has no traffic-light actors for
+    scenario = _scenario(_control(puffer_types.TCType.TRAFFIC_LIGHT, 20.25))
+    align_light_stop_lines(scenario, np.array([_point(250.0), _point(19.6, y=40.0)]))
+    assert _line_x(scenario) == pytest.approx(20.25)
+    assert scenario.traffic_controls[0]["controlled_lanes"] == [2, 1]
+    assert scenario.traffic_controls[0]["heading"] == pytest.approx(0.0)
+
+
 def test_town_without_scored_points_is_rejected():
     scenario = _scenario(_control(puffer_types.TCType.TRAFFIC_LIGHT, 20.25), location="Town99")
     with pytest.raises(ValueError, match="no CARLA scored stop points"):
