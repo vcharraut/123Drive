@@ -18,6 +18,7 @@ def _config(**overrides):
         "no_speed_zones": False,
         "speed_zone_min_extent_m": 100.0,
         "speed_zone_opposite_gap_m": 8.0,
+        "carla_light_stop_lines": False,
     }
     base.update(overrides)
     return types.SimpleNamespace(**base)
@@ -51,6 +52,13 @@ def test_no_speed_zones_drops_stage_and_default_runs_it_after_polylines_before_r
 def test_interpolate_tl_prepends_interpolation():
     assert _names(_config(interpolate_tl=True))[0] == "_interpolate_traffic_lights"
     assert "_interpolate_traffic_lights" not in _names(_config(interpolate_tl=False))
+
+
+def test_carla_light_stop_lines_runs_right_after_traffic_controls():
+    names = _names(_config(carla_light_stop_lines=True))
+    assert names.index("_align_carla_light_stop_lines") == names.index("_process_traffic_controls") + 1
+    assert names.index("_align_carla_light_stop_lines") == names.index("_process_agent_routes") - 1
+    assert "_align_carla_light_stop_lines" not in _names(_config(carla_light_stop_lines=False))
 
 
 def test_reverse_road_edges_runs_before_polylines():

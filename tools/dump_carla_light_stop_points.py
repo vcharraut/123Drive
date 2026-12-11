@@ -3,13 +3,16 @@
 For every traffic light: one point per lane its trigger volume spans, advanced to the junction entry in 0.5 m steps,
 the line RunningRedLightTest scores (leaderboard atomic criteria). Needs CARLA's PythonAPI, not 123Drive's venv:
 
-    <carla python> tools/dump_carla_light_stop_points.py --port 2000 --output src/bin_factory/data/carla_light_stop_points.json
+    <carla python> tools/dump_carla_light_stop_points.py --output src/bin_factory/data/carla_light_stop_points.json
 """
+
+from __future__ import annotations
 
 import argparse
 import json
 import math
 import time
+from pathlib import Path
 
 import carla
 
@@ -22,7 +25,7 @@ MAX_JUNCTION_ADVANCE_STEPS = 400
 LOAD_WORLD_SETTLE_S = 5.0
 
 
-def scored_waypoints(light, carla_map):
+def scored_waypoints(light: carla.TrafficLight, carla_map: carla.Map) -> list[carla.Waypoint]:
     transform = light.get_transform()
     trigger = light.trigger_volume
     lane_waypoints = []
@@ -49,7 +52,7 @@ def scored_waypoints(light, carla_map):
     return scored
 
 
-def town_points(world):
+def town_points(world: carla.World) -> list[dict]:
     carla_map = world.get_map()
     rows = []
     for light in world.get_actors().filter("traffic.traffic_light"):
@@ -67,7 +70,7 @@ def town_points(world):
     return sorted(rows, key=lambda row: (row["light"], row["x"], row["y"]))
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--host", default="localhost")
     parser.add_argument("--port", type=int, default=2000)
@@ -90,8 +93,7 @@ def main():
         "frame": "OpenDRIVE: x = CARLA x, y = -CARLA y, heading = -CARLA yaw (rad)",
         "towns": towns,
     }
-    with open(args.output, "w") as output_file:
-        output_file.write(json.dumps(output, indent=1) + "\n")
+    Path(args.output).write_text(json.dumps(output, indent=1) + "\n")
 
 
 if __name__ == "__main__":

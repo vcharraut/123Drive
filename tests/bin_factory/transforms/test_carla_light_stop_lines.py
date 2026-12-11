@@ -40,7 +40,9 @@ def _scenario(control, junction_lane=((20, 0, 0), (40, 0, 0)), location="Town99"
         agents={},
         objects={},
         map=lanes,
-        metadata=schema.ScenarioMetadata(id=location, dataset="opendrive", scenario_length=1, dt=0.1, location=location),
+        metadata=schema.ScenarioMetadata(
+            id=location, dataset="opendrive", scenario_length=1, dt=0.1, location=location
+        ),
     )
     scenario.traffic_controls = [control]
     return scenario

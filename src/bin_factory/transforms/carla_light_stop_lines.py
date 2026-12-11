@@ -106,11 +106,11 @@ def _add_approach_lanes(control: dict, lanes: dict[int, schema.MapElement]) -> N
 def _align_heading_with_lanes(control: dict, lanes: dict[int, schema.MapElement]) -> None:
     line = np.array(control["stop_line"], dtype=np.float64)
     middle = line[:, :2].mean(axis=0)
-    directions = [
-        _nearest_segment_direction(np.asarray(lanes[lane_id].polyline)[:, :2], middle)
-        for lane_id in control["controlled_lanes"]
-        if lane_id in lanes and len(lanes[lane_id].polyline) >= 2
-    ]
+    directions = []
+    for lane_id in control["controlled_lanes"]:
+        polyline = lanes[lane_id].polyline if lane_id in lanes else None
+        if polyline is not None and len(polyline) >= 2:
+            directions.append(_nearest_segment_direction(np.asarray(polyline)[:, :2], middle))
     if not directions:
         return
     heading = math.atan2(float(np.mean(np.sin(directions))), float(np.mean(np.cos(directions))))
