@@ -232,15 +232,22 @@ def _stop_line_at_zone(
 
 
 def _misses_a_path(stop_line: np.ndarray, lane_ids: list[int], lanes_by_id: dict[int, schema.RoadPolyline]) -> bool:
-    """Return whether a path from one of ``lane_ids`` into one of its next lanes never crosses ``stop_line``."""
+    """Return whether a path from an entry lane through ``lane_ids`` into an exit lane never crosses ``stop_line``."""
     line = shapely.LineString(stop_line[:, :2])
     for lane_id in lane_ids:
         lane = lanes_by_id[lane_id]
-        for exit_id in lane.exit_lanes or [None]:  # A lane without a next lane is checked alone
-            parts = [lane.polyline] + ([lanes_by_id[exit_id].polyline] if exit_id in lanes_by_id else [])
-            path = np.vstack([np.asarray(part, dtype=np.float64) for part in parts])
-            if not shapely.LineString(path[:, :2]).intersects(line):
-                return True
+        entries = [entry_id for entry_id in lane.entry_lanes if entry_id in lanes_by_id] or [None]
+        exits = [exit_id for exit_id in lane.exit_lanes if exit_id in lanes_by_id] or [None]
+        for entry_id in entries:
+            for exit_id in exits:
+                parts = (
+                    ([lanes_by_id[entry_id].polyline] if entry_id is not None else [])
+                    + [lane.polyline]
+                    + ([lanes_by_id[exit_id].polyline] if exit_id is not None else [])
+                )
+                path = np.vstack([np.asarray(part, dtype=np.float64) for part in parts])
+                if not shapely.LineString(path[:, :2]).intersects(line):
+                    return True
     return False
 
 

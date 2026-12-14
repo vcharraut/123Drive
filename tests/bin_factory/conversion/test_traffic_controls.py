@@ -196,3 +196,30 @@ def test_light_line_that_misses_its_lanes_is_rebuilt_across_them_at_their_stop_z
     scene = _scenario({i: dataclasses.replace(lane) for i, lane in lanes.items()}, length=5)
     process_traffic_controls(scene, schema.ExtractionExtras(stop_zones=[elsewhere, across]))
     assert scene.traffic_controls[0].stop_line[:, 0].min() >= 50
+
+
+def test_light_line_on_entry_lane_upstream_of_junction_connectors_is_kept():
+    # OpenDRIVE/CARLA lights name the junction connector lanes (straight, left, right) while the stop polygon sits on
+    # the approach lane just upstream. Paths through entry -> connector cross the polygon, so the line is not rebuilt
+    # across the diverging connector exits.
+    street = puffer_types.LaneType.SURFACE_STREET
+    lanes = {
+        1: _lane(street, [[0, 0, 0], [10, 0, 0]]),
+        2: _lane(street, [[10, 0, 0], [30, 0, 0]]),
+        3: _lane(street, [[10, 0, 0], [20, 20, 0]]),
+        4: _lane(street, [[10, 0, 0], [20, -20, 0]]),
+    }
+    lanes[1].exit_lanes = [2, 3, 4]
+    for cid in (2, 3, 4):
+        lanes[cid].entry_lanes = [1]
+    scenario = _scenario(lanes, length=0)
+    zone = schema.StopZone(
+        type=int(puffer_types.TCType.TRAFFIC_LIGHT),
+        polygon=np.array([[8, -2, 0], [10, -2, 0], [10, 2, 0], [8, 2, 0]], dtype=np.float64),
+        controlled_lanes=[2, 3, 4],
+    )
+    process_traffic_controls(scenario, schema.ExtractionExtras(stop_zones=[zone]))
+
+    (light,) = scenario.traffic_controls
+    assert light.stop_line[:, 0] == pytest.approx([9.0, 9.0])
+    assert np.hypot(*(light.stop_line[1, :2] - light.stop_line[0, :2])) == pytest.approx(4.0)
