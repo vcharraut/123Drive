@@ -70,8 +70,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         choices=[0, 1, 2, 3],
         default=DEFAULTS.validate_level,
-        help="0=off, 1=schema, 2=semantic, 3=semantic, then the replay audit hands every offending non-ego agent "
-        "to log replay",
+        help="0=off, 1=schema, 2=semantic, 3=semantic, then the replay audit writes the clean split to --clean_output",
+    )
+    parser.add_argument(
+        "--clean_output",
+        default=None,
+        help="Clean split for --validate_level 3, on the same filesystem as --output (default: <output>_clean)",
     )
     parser.add_argument(
         "--max_segment_length",
@@ -343,8 +347,8 @@ def main() -> int:
     succeeded = len(scenes) - failed
     log.info("Conversion complete. %d/%d succeeded, %d failed.", succeeded, len(scenes), failed)
     if settings.validate_level >= 3 and written:
-        audit = replay_audit.audit_and_fix(sorted(written), args.workers)
-        (output_dir / "replay_audit.json").write_text(json.dumps(audit))
+        clean_dir = pathlib.Path(args.clean_output or f"{output_dir.resolve()}_clean")
+        replay_audit.write_clean(sorted(written), clean_dir, args.workers)
     return 0 if succeeded else 1  # tolerate partial failures and fail only if nothing converted
 
 

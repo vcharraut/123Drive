@@ -183,3 +183,22 @@ def test_audit_matches_macadam(tmp_path):
 
     expected = json.loads((tmp_path / "macadam.json").read_text())
     assert [replay_audit.audit(result["path"]) for result in expected] == expected
+
+
+def test_clean_split_fixes_copies_drops_ego_infractions_and_keeps_the_source(tmp_path):
+    raw = tmp_path / "train"
+    raw.mkdir()
+    names = ["clean", "offroad", "collision", "stop_sign_run"]
+    paths = [_write(raw, name, HAND_BUILT[name]) for name in names]
+    before = {path: pathlib.Path(path).read_bytes() for path in paths}
+
+    replay_audit.write_clean(paths, tmp_path / "train_clean", workers=1)
+
+    assert {path: pathlib.Path(path).read_bytes() for path in paths} == before
+    clean = tmp_path / "train_clean"
+    # The ego collides with a parked car: dropped. The ego runs a stop sign: kept, as in nuplan/val_clean
+    assert sorted(path.stem for path in clean.glob("*.bin")) == ["clean", "offroad", "stop_sign_run"]
+    assert serialize.binary_to_scenario((clean / "offroad.bin").read_bytes()).agents[1].route == []
+    (failure,) = [json.loads(line) for line in (clean / "failures.jsonl").read_text().splitlines()]
+    assert failure["error"] == "replay audit: ego collision"
+    assert len(json.loads((clean / "replay_audit.json").read_text())) == 4

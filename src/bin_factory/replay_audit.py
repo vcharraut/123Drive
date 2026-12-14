@@ -7,6 +7,7 @@ shared library cached under ``$XDG_CACHE_HOME/123drive``.
 import ctypes
 import functools
 import hashlib
+import json
 import os
 import pathlib
 import subprocess
@@ -20,6 +21,8 @@ from bin_factory.log_context import log
 
 KINDS = ("collision", "offroad", "red_light", "stop_sign", "removed_at_reset")
 EGO_ID = 0
+# A clean split drops the scenes whose ego has one of these events; ego stop-sign events stay, as in nuplan/val_clean
+EGO_DROP_KINDS = ("collision", "offroad", "red_light")
 MAX_FIX_PASSES = 10
 _SOURCE = pathlib.Path(__file__).with_name("replay_audit.c")
 # Macadam's float flags: no FMA contraction, so results match the simulator bit for bit
@@ -111,3 +114,36 @@ def audit_and_fix(paths: list[str], workers: int) -> list[dict]:
         handed = sum(len(agent_ids) for agent_ids in offenders.values())
         log.info("  -> %d agents handed to log replay in %d scenes", handed, len(offenders))
     return [results[path] for path in paths]
+
+
+def write_clean(paths: list[str], clean_dir: pathlib.Path, workers: int) -> None:
+    """Write the clean split of the converted binaries ``paths`` into ``clean_dir``, leaving ``paths`` as converted.
+
+    Each binary goes through the fix loop; then a scene whose ego has an ``EGO_DROP_KINDS`` event is dropped and listed
+    in ``failures.jsonl``. ``replay_audit.json`` holds the last audit of every scene, dropped ones included.
+    """
+    clean_dir.mkdir(parents=True, exist_ok=True)
+    clean_paths = []
+    for path in paths:
+        target = clean_dir / pathlib.Path(path).name
+        target.unlink(missing_ok=True)
+        # A hard link costs no disk: the fix replaces a binary instead of writing into it, so the source keeps its bytes
+        os.link(path, target)
+        clean_paths.append(str(target))
+
+    results = audit_and_fix(clean_paths, workers)
+    dropped = 0
+    with (clean_dir / "failures.jsonl").open("w", encoding="utf-8") as failures:
+        for result in results:
+            kinds = sorted({e["kind"] for e in result["events"] if e["id"] == EGO_ID and e["kind"] in EGO_DROP_KINDS})
+            if not kinds:
+                continue
+            path = pathlib.Path(result["path"])
+            meta = serialize.binary_to_scenario(path.read_bytes(), str(path)).metadata
+            reason = f"replay audit: ego {', '.join(kinds)}"
+            row = {"ok": False, "dataset": meta.dataset, "log_name": meta.log_name, "scenario_id": meta.id}
+            failures.write(json.dumps({**row, "error": reason}) + "\n")
+            path.unlink()
+            dropped += 1
+    (clean_dir / "replay_audit.json").write_text(json.dumps(results))
+    log.info("clean split: %d of %d scenes kept in %s", len(paths) - dropped, len(paths), clean_dir)
