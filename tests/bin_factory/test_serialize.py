@@ -367,15 +367,3 @@ console.log(JSON.stringify(scene, (_, value) => {
             expected.route_entry_s,
             expected.route_exit_s,
         )
-
-
-def test_clear_routes_empties_only_the_named_routes():
-    data = serialize.scenario_to_binary(_build_scenario())
-
-    cleared = serialize.clear_routes(data, {0})
-
-    sections, cleared_sections = serialize.read_sections(data), serialize.read_sections(cleared)
-    assert [tag for tag in sections if bytes(sections[tag][0]) != bytes(cleared_sections[tag][0])] == [b"AGENTS"]
-    agents = serialize.binary_to_scenario(cleared).agents
-    assert (agents[0].route, agents[0].route_entry_s, agents[0].route_exit_s) == ([], [], [])
-    assert serialize.clear_routes(data, set()) == data

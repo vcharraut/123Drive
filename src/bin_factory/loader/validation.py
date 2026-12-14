@@ -1,20 +1,12 @@
 """Validate scenarios before and after transforms.
 
-Level 1 checks shapes, dtypes, and required fields.
-Level 2 adds finite-value, reference, and physics checks.
+The checks catch converter bugs: shapes, dtypes, required fields, finite values, and references to lanes that exist.
+They do not filter data on quality; Macadam decides at init which scenes it can use.
 """
 
 import numpy as np
-from shapely.geometry import LineString, Point
-from shapely.geometry.base import BaseGeometry
-from shapely.strtree import STRtree
 
 from bin_factory import puffer_types, schema
-from bin_factory.conversion.geometry import height_at
-
-
-_Z_BRIDGE_MIN = 0.5
-_Z_BRIDGE_MAX = 4.0
 
 
 class ValidationError(Exception):
@@ -68,20 +60,14 @@ def validate_scenario(
     _validate_traffic_lights(traffic_lights, length, scenario.polylines, errors)
     _validate_traffic_controls(scenario.traffic_controls, length, errors)
 
-    if errors or level < 2:
-        return errors
+    if errors:
+        return errors  # The value and reference checks below assume well-formed arrays
 
-    # Semantic checks
     _validate_no_nan_inf(scenario, errors)
     lane_ids = {eid for eid, e in scenario.polylines.items() if e.is_lane}
     _validate_lane_topology(scenario.polylines, lane_ids, errors)
     _validate_tl_lane_refs(traffic_lights, lane_ids, errors)
     _validate_lane_refs(scenario, stop_zones, lane_ids, errors)
-    if scenario.agents:
-        _validate_ego(scenario.agents, length, meta.dt, errors)
-    for prefix, items in (("Agent", scenario.agents), ("Object", scenario.objects)):
-        _validate_agent_sizes(items, prefix, errors)
-    _validate_road_edge_z_overlap(scenario.polylines, errors)
 
     return errors
 
@@ -177,9 +163,6 @@ def _validate_traffic_controls(traffic_controls: list[schema.TrafficControl], le
         errors.append("TrafficControl ids must be unique")
 
 
-# Semantic checks
-
-
 def _validate_no_nan_inf(scenario: schema.PufferScenario, errors: list[str]) -> None:
     for prefix, items in (("Agent", scenario.agents), ("Object", scenario.objects)):
         for eid, ds in items.items():
@@ -198,31 +181,6 @@ def _validate_no_nan_inf(scenario: schema.PufferScenario, errors: list[str]) -> 
             errors.append(f"TrafficControl {index} stop_line contains NaN or Inf")
         if not np.isfinite(control.heading):
             errors.append(f"TrafficControl {index} heading must be finite")
-
-
-def _validate_ego(agents: dict[int, schema.Track], length: int, dt: float, errors: list[str]) -> None:
-    if 0 not in agents:
-        errors.append("Ego agent (id=0) missing")
-        return
-    ego = agents[0]
-    valid = ego.valid.astype(bool)
-    if not np.any(valid):
-        errors.append("Ego agent has no valid frames")
-        return
-
-    if length > 0 and len(valid) != length:
-        errors.append(f"Ego agent valid length {len(valid)} != scenario_length {length}")
-        return
-
-    vi = np.flatnonzero(valid)
-    if not np.all(valid[vi[0] : vi[-1] + 1]):
-        errors.append("Ego agent has gaps in valid frames")
-
-    xyz = ego.position
-    dists = np.linalg.norm(np.diff(xyz[:, :2], axis=0), axis=1)
-    both_valid = valid[:-1] & valid[1:]
-    for i in np.flatnonzero((dists > 50.0 * dt) & both_valid):
-        errors.append(f"Ego teleports at timestep {i}: moved {dists[i]:.2f}m")
 
 
 def _validate_lane_topology(map_data: dict[int, schema.RoadPolyline], lane_ids: set[int], errors: list[str]) -> None:
@@ -269,51 +227,3 @@ def _validate_lane_refs(
             for lane_id in track.route:
                 if lane_id not in lane_ids:
                     errors.append(f"Track {track_id} route references non-lane element {lane_id}")
-
-
-def _validate_agent_sizes(items: dict[int, schema.Track], prefix: str, errors: list[str]) -> None:
-    for eid, ds in items.items():
-        valid = ds.valid.astype(bool)
-        if not np.any(valid):
-            continue
-        for key in ("length", "width", "height"):
-            vals = getattr(ds, key)[valid]
-            if np.any(vals <= 0):
-                errors.append(f"{prefix} {eid} has non-positive {key}")
-
-
-def _intersection_points(geom: BaseGeometry) -> list[Point]:
-    if geom.is_empty:
-        return []
-    if isinstance(geom, Point):
-        return [geom]
-    if hasattr(geom, "geoms"):
-        return [p for g in geom.geoms for p in _intersection_points(g)]
-    if isinstance(geom, LineString):
-        return [Point(geom.coords[0]), Point(geom.coords[-1])]
-    return []
-
-
-def _validate_road_edge_z_overlap(map_data: dict[int, schema.RoadPolyline], errors: list[str]) -> None:
-    # Schema checks passed, so every polyline is an (N >= 2, 3) array
-    edges = [(eid, elem.polyline) for eid, elem in map_data.items() if elem.is_edge and elem.polyline is not None]
-    if len(edges) < 2:
-        return
-
-    lines = [LineString(p[:, :2]) for _, p in edges]
-    tree = STRtree(lines)
-
-    for i, (eid_a, poly_a) in enumerate(edges):
-        for j in tree.query(lines[i]):
-            j = int(j)
-            if j <= i:
-                continue
-            inter = lines[i].intersection(lines[j])
-            for p in _intersection_points(inter):
-                xy = np.array([p.x, p.y])
-                dz = abs(height_at(poly_a, xy) - height_at(edges[j][1], xy))
-                if _Z_BRIDGE_MIN < dz < _Z_BRIDGE_MAX:
-                    errors.append(
-                        f"Map edges {eid_a} and {edges[j][0]} cross in XY with |dz|={dz:.2f}m (sub-4m bridge)"
-                    )
-                    break

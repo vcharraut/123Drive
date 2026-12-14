@@ -127,12 +127,23 @@ def test_validation_rejects_non_xyz_geometry_and_nonfinite_dt():
     assert any("invalid shape" in error for error in errors)
 
 
-def test_teleport_threshold_scales_with_dt():
-    scenario = schema.PufferScenario(
-        agents={0: _track([[0, 0, 0], [6, 0, 0]], [1, 1])},
-        objects={},
-        polylines={},
-        metadata=schema.ScenarioMetadata(id="x", dataset="d", scenario_length=2, dt=0.1),
-    )
+def test_validation_rejects_converter_bugs_and_keeps_odd_data():
+    def scene(track):
+        return schema.PufferScenario(
+            agents={0: track},
+            objects={},
+            polylines={},
+            metadata=schema.ScenarioMetadata(id="x", dataset="d", scenario_length=2, dt=0.1),
+        )
 
-    assert any("teleports" in error for error in validate_scenario(scenario, level=2))
+    # A 6 m jump in 0.1 s and a negative box size are data quality: Macadam decides at init
+    odd = _track([[0, 0, 0], [6, 0, 0]], [1, 1])
+    odd.height = np.array([1.0, -0.1])
+    assert validate_scenario(scene(odd)) == []
+
+    nan = _track([[0, 0, 0], [np.nan, 0, 0]], [1, 1])
+    assert validate_scenario(scene(nan)) == ["Agent 0 position contains NaN or Inf"]
+
+    routed = _track([[0, 0, 0], [1, 0, 0]], [1, 1])
+    routed.route, routed.route_entry_s, routed.route_exit_s = [7], [0.0], [1.0]
+    assert validate_scenario(scene(routed)) == ["Track 0 route references non-lane element 7"]

@@ -35,8 +35,7 @@ uv run convert --preset nuplan --py123d_path /data/123d --output ./output
 | `--dt SECONDS` | `0.1` | Target timestep |
 | `--workers N` | `0` | 0 uses 80% of CPUs; -1 uses all; 1 runs sequentially; positive N uses N workers |
 | `--chunk_target_scenes N` | `10000` | Scenes per conversion dispatch chunk |
-| `--validate_level {0,1,2,3}` | `1` | 0 disables validation; 1 checks schema; 2 adds semantic checks; 3 also writes the clean split with the replay audit |
-| `--clean_output PATH` | `<output>_clean` | Clean split for level 3; must be on the same filesystem as `--output` |
+| `--validate_level {0,1}` | `1` | 0 disables validation; 1 checks shapes, finite values and lane references, to catch converter bugs. Data quality is left to Macadam at init |
 | `--log_level LEVEL` | `INFO` | DEBUG, INFO, WARNING, ERROR, or CRITICAL |
 
 ### Transforms

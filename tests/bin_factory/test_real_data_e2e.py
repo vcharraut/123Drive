@@ -25,7 +25,7 @@ MAP_LOCATIONS = ["Town02", "Town10HD"]  # opendrive maps under tests/py123d_data
 
 
 def _config(**overrides):
-    return dataclasses.replace(ConversionSettings(validate_level=2), **overrides)
+    return dataclasses.replace(ConversionSettings(validate_level=1), **overrides)
 
 
 def _discover(log_name):

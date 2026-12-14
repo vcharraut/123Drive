@@ -24,7 +24,7 @@ def _opendrive_static_bytes(location):
     """Map-only conversion of one opendrive map -> serialized static .bin bytes."""
     maps = loader.discover_scenes(py123d_data_root=str(DATA_ROOT), workers=1, map_only=True, datasets=["opendrive"])
     scene = next(m for m in maps if m.location == location)
-    return serialize.scenario_to_binary(prepare_scenario(scene, ConversionSettings(validate_level=2)))
+    return serialize.scenario_to_binary(prepare_scenario(scene, ConversionSettings(validate_level=1)))
 
 
 @pytest.fixture(scope="module")

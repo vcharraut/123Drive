@@ -229,10 +229,7 @@ def scenario_to_binary(scenario: schema.PufferScenario) -> bytes:
         (TRAFFIC_PHASE_SECTION_TAG, _write_traffic_phases(tcs), len(tcs), 0),
         (SOURCE_SECTION_TAG, _write_source(scenario.metadata, agents, objects), 1, 0),
     ]
-    return _pack_sections(sections)
 
-
-def _pack_sections(sections: Sequence[tuple[bytes, BufferLike, int, int]]) -> bytes:
     result = bytearray(struct.pack("<8sHHI", BINARY_MAGIC, *BINARY_VERSION, len(sections)))
     result.extend(bytes(DIRECTORY_ENTRY.size * len(sections)))
     for index, (tag, payload, count, frames) in enumerate(sections):
@@ -242,20 +239,6 @@ def _pack_sections(sections: Sequence[tuple[bytes, BufferLike, int, int]]) -> by
         )
         result.extend(payload)
     return bytes(result)
-
-
-def clear_routes(data: BufferLike, agent_ids: set[int]) -> bytes:
-    """Return the binary with the routes of ``agent_ids`` emptied, which hands those agents to log replay.
-
-    Only the AGENTS section is rewritten; every other section keeps its bytes.
-    """
-    sections = read_sections(data)
-    payload, count, frames = sections[b"AGENTS"]
-    agents = _read_tracks(_Reader(payload).records(count), frames, has_route=True)
-    for agent_id in agent_ids:
-        agents[agent_id].route, agents[agent_id].route_entry_s, agents[agent_id].route_exit_s = [], [], []
-    sections[b"AGENTS"] = (memoryview(_write_tracks(agents, True, frames)), count, frames)
-    return _pack_sections([(tag, *section) for tag, section in sections.items()])
 
 
 class BinaryFormatError(ValueError):
