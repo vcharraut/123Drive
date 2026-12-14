@@ -80,6 +80,15 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
             near_lanes = controlled_lanes + [e for lid in controlled_lanes for e in lanes_by_id[lid].entry_lanes]
             heading = _heading_near(np.asarray(element_data.polygon)[:, :2].mean(axis=0), near_lanes, lanes_by_id)
             stop_line = _stop_line_from_polygon(element_data.polygon, heading)
+            static = not scenario.metadata.scenario_length
+            if is_light and static and _misses_a_path(stop_line, controlled_lanes, lanes_by_id):
+                # PY123D-REPORT[nuplan]: a light's stop polygon may lie on another approach while a second polygon
+                # names the same lanes, or cross its lanes at a slant, so a line through the polygon centre misses
+                # some of the lanes it controls. Build the line across the lanes at their stop polygons instead.
+                # Static maps only for now (user decision): on 150 nuPlan-mini scenes the same rule would move 190
+                # lines in 81 scenes, so converted scenes keep their lines until that change is reviewed.
+                zones = [zone for zone in light_zones if set(controlled_lanes) & set(zone.controlled_lanes)]
+                heading, stop_line = _stop_line_across_lanes(controlled_lanes, lanes_by_id, zones)
         except ValueError as exc:
             log.warning("lane=%s: malformed stop zone, skipping: %s", controlled_lane_id, exc)
             continue
@@ -220,6 +229,59 @@ def _stop_line_at_zone(
         heading = float(np.arctan2(ahead.y - behind.y, ahead.x - behind.x))
         return heading, _cross_line(lane, center, heading)
     return None
+
+
+def _misses_a_path(stop_line: np.ndarray, lane_ids: list[int], lanes_by_id: dict[int, schema.RoadPolyline]) -> bool:
+    """Return whether a path from one of ``lane_ids`` into one of its next lanes never crosses ``stop_line``."""
+    line = shapely.LineString(stop_line[:, :2])
+    for lane_id in lane_ids:
+        lane = lanes_by_id[lane_id]
+        for exit_id in lane.exit_lanes or [None]:  # A lane without a next lane is checked alone
+            parts = [lane.polyline] + ([lanes_by_id[exit_id].polyline] if exit_id in lanes_by_id else [])
+            path = np.vstack([np.asarray(part, dtype=np.float64) for part in parts])
+            if not shapely.LineString(path[:, :2]).intersects(line):
+                return True
+    return False
+
+
+def _stop_line_across_lanes(
+    lane_ids: list[int], lanes_by_id: dict[int, schema.RoadPolyline], zones: list[schema.StopZone]
+) -> tuple[float, np.ndarray]:
+    """Return the heading and a stop line across ``lane_ids`` where each leaves its first stop zone, else at its end.
+
+    A zone may lie on the lane or on the lanes after it, so each path from the lane into a next lane is searched.
+    """
+    polygons = [
+        (set(zone.controlled_lanes), shapely.Polygon(np.asarray(zone.polygon)[:, :2]).buffer(0)) for zone in zones
+    ]
+    stops = []  # (lane, stop point, heading at the stop point) for each controlled lane
+    for lane_id in lane_ids:
+        lane = lanes_by_id[lane_id]
+        own = np.asarray(lane.polyline, dtype=np.float64)
+        found = []
+        for exit_id in lane.exit_lanes:
+            if exit_id not in lanes_by_id:
+                continue
+            path = np.vstack([own, np.asarray(lanes_by_id[exit_id].polyline, dtype=np.float64)])
+            line = shapely.LineString(path[:, :2])
+            for names, polygon in polygons:
+                if lane_id in names and line.intersects(polygon):
+                    inside = shapely.get_coordinates(line.intersection(polygon))
+                    # Where the path leaves the zone: the vehicle front stops there
+                    found.append((float(max(line.line_locate_point(shapely.points(inside)))), path))
+        # The first zone exit along the lane, or the lane end when no zone of this light reaches its paths
+        s, path = min(found, key=lambda stop: stop[0], default=(float(schema.arc_length(own[:, :2])[-1]), own))
+        line = shapely.LineString(path[:, :2])
+        center = np.array([np.interp(s, schema.arc_length(path[:, :2]), path[:, k]) for k in range(3)])
+        ahead, behind = line.interpolate(min(s + 0.5, line.length)), line.interpolate(max(s - 0.5, 0.0))
+        stops.append((lane, center, math.atan2(ahead.y - behind.y, ahead.x - behind.x)))
+    # Mean direction of the lanes, then one line from the rightmost stop point to the leftmost, each end
+    # extended by half its lane width (3.5 m lane when the boundaries are missing)
+    heading = math.atan2(sum(math.sin(h) for *_, h in stops), sum(math.cos(h) for *_, h in stops))
+    across = np.array([-math.sin(heading), math.cos(heading)])
+    right = min(stops, key=lambda stop: float(stop[1][:2] @ across))
+    left = max(stops, key=lambda stop: float(stop[1][:2] @ across))
+    return heading, np.array([_cross_line(right[0], right[1], heading)[0], _cross_line(left[0], left[1], heading)[1]])
 
 
 def _heading_near(point: np.ndarray, lane_ids: list[int], lanes_by_id: dict[int, schema.RoadPolyline]) -> float:

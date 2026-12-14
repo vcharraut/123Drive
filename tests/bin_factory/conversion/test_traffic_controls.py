@@ -7,6 +7,8 @@ point ("the beginning of the bike lane"). Those signals are irrelevant to the ve
 sim and are dropped here. Vehicle/bus-lane signals are kept.
 """
 
+import dataclasses
+
 import numpy as np
 import pytest
 
@@ -162,3 +164,35 @@ def test_static_map_lights_take_the_junction_after_their_approach_and_scene_ligh
     # Facing approaches 1 and 2 share a phase and the crossing approach 3 gets the next one.
     assert _junction_light_scenario(0) == [([1], 7, 0), ([2], 7, 0), ([3], 7, 1), ([4], -1, -1)]
     assert _junction_light_scenario(5) == [([1], -1, -1), ([2], -1, -1), ([3], -1, -1), ([4], -1, -1)]
+
+
+def test_light_line_that_misses_its_lanes_is_rebuilt_across_them_at_their_stop_zone():
+    # Lanes 1 and 2 run east into lanes 3 and 4. Their light has two stop polygons naming both lanes: the first lies on
+    # another approach, the second across the next lanes. The line lies where the lanes leave the second polygon.
+    street = puffer_types.LaneType.SURFACE_STREET
+    lanes = {
+        1: _lane(street, [[0, 0, 0], [10, 0, 0]]),
+        2: _lane(street, [[0, 4, 0], [10, 4, 0]]),
+        3: _lane(street, [[10, 0, 0], [30, 0, 0]]),
+        4: _lane(street, [[10, 4, 0], [30, 4, 0]]),
+    }
+    lanes[1].exit_lanes, lanes[2].exit_lanes = [3], [4]
+    scenario = _scenario(lanes, length=0)
+
+    def zone(corners):
+        polygon = np.array([[x, y, 0] for x, y in corners], dtype=np.float64)
+        return schema.StopZone(type=int(puffer_types.TCType.TRAFFIC_LIGHT), polygon=polygon, controlled_lanes=[1, 2])
+
+    elsewhere = zone([[50, 20], [52, 20], [52, 30], [50, 30]])
+    across = zone([[13, -2], [15, -2], [15, 6], [13, 6]])
+    process_traffic_controls(scenario, schema.ExtractionExtras(stop_zones=[elsewhere, across]))
+
+    (light,) = scenario.traffic_controls
+    assert light.controlled_lanes == [1, 2]
+    assert light.heading == pytest.approx(0.0)
+    assert np.allclose(light.stop_line[:, :2], [[15, -1.75], [15, 5.75]])
+
+    # A scene keeps the line through the first polygon, for now.
+    scene = _scenario({i: dataclasses.replace(lane) for i, lane in lanes.items()}, length=5)
+    process_traffic_controls(scene, schema.ExtractionExtras(stop_zones=[elsewhere, across]))
+    assert scene.traffic_controls[0].stop_line[:, 0].min() >= 50
