@@ -25,7 +25,8 @@
 
 - A nonempty `route` means eligible for control; an empty route means background. The binary has no `control_state` or `route_gt_len`.
 - Macadam chooses controllers and background behavior. Conversion preserves recorded trajectories and validity masks.
-- A binary layout change touches `serialize.py` (writer and reader) and the viewer parser (`src/viz/web/static/binary_parser.js`) together; the Node test in `tests/bin_factory/test_serialize.py` compares the two readers. Macadam's reader and existing bins need the matching update.
+- A binary layout change touches `serialize.py` (writer and reader), the viewer parser (`src/viz/web/static/binary_parser.js`) and the replay-audit reader (`src/bin_factory/replay_audit.c`) together; the Node test in `tests/bin_factory/test_serialize.py` compares the first two readers. Macadam's reader and existing bins need the matching update.
+- `replay_audit.c` ports Macadam's replay audit (`--validate_level 3`) at a pinned simulator commit. After Macadam changes its infraction checks, re-port and run `MACADAM_DIR=<checkout> uv run --extra all pytest tests/bin_factory/test_replay_audit.py`.
 
 ## Working rules
 

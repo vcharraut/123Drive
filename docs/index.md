@@ -186,6 +186,13 @@ Macadam chooses the controller and whether to replay, freeze, or omit background
 entities. Conversion keeps their recorded trajectories and validity masks.
 There is no separate control-state or route-prefix-length field. See [route code].
 
+`--validate_level 3` runs the replay audit after conversion. It replays every vehicle with
+a route from its own log and flags collisions, off-road, red-light and stop-sign
+infractions as Macadam's simulator scores them. It clears the route of each offending
+non-ego vehicle, which hands it to log replay, and repeats until a pass finds none. The
+ego is only reported. `replay_audit.json` in the output directory holds the last pass. The
+check ports Macadam's `scripts/replay_audit.py --fix` to C and needs a C compiler.
+
 ## Traffic-light inference
 
 By default, light states stay as logged, and frames without an observation are unknown.

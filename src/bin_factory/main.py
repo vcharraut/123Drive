@@ -13,7 +13,7 @@ from typing import Any
 import joblib
 import tqdm
 
-from bin_factory import loader, serialize
+from bin_factory import loader, replay_audit, serialize
 from bin_factory.log_context import bind, log, unbind
 from bin_factory.preparation import ConversionSettings, prepare_scenario
 
@@ -68,9 +68,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--validate_level",
         type=int,
-        choices=[0, 1, 2],
+        choices=[0, 1, 2, 3],
         default=DEFAULTS.validate_level,
-        help="0=off, 1=schema, 2=semantic",
+        help="0=off, 1=schema, 2=semantic, 3=semantic, then the replay audit hands every offending non-ego agent "
+        "to log replay",
     )
     parser.add_argument(
         "--max_segment_length",
@@ -202,8 +203,8 @@ def _worker_fn(py123d_data: Any, output_dir: pathlib.Path, settings: ConversionS
     try:
         identity["scenario_id"] = loader.scenario_id(py123d_data, settings.scenario_id_field)
         bind(dataset=dataset, scenario=identity["scenario_id"])
-        _convert_one(py123d_data, output_dir, settings)
-        return {"ok": True, **identity, "error": ""}
+        output_path = _convert_one(py123d_data, output_dir, settings)
+        return {"ok": True, **identity, "error": "", "path": str(output_path)}
     except loader.ValidationError as ve:
         log.error("validation error: %s", ve)
         return {"ok": False, **identity, "error": str(ve)}
@@ -214,13 +215,14 @@ def _worker_fn(py123d_data: Any, output_dir: pathlib.Path, settings: ConversionS
         unbind(tokens)
 
 
-def _convert_one(py123d_data: Any, output_dir: pathlib.Path, settings: ConversionSettings) -> None:
+def _convert_one(py123d_data: Any, output_dir: pathlib.Path, settings: ConversionSettings) -> pathlib.Path:
     scenario = prepare_scenario(py123d_data, settings)
     binary_data = serialize.scenario_to_binary(scenario)
     output_path = _build_output_path(py123d_data, output_dir, settings.scenario_id_field)
     temporary_path = output_path.with_name(f".{output_path.name}.{os.getpid()}.tmp")
     temporary_path.write_bytes(binary_data)
     temporary_path.replace(output_path)
+    return output_path
 
 
 def _validate_args(args: argparse.Namespace, parser: argparse.ArgumentParser) -> argparse.Namespace:
@@ -316,6 +318,7 @@ def main() -> int:
     warnings.filterwarnings("ignore", message="A worker stopped while some jobs were given")
 
     failed = 0
+    written = []
     with (
         (output_dir / "failures.jsonl").open("w", encoding="utf-8") as failure_handle,
         tqdm.tqdm(total=len(scenes)) as pbar,
@@ -329,7 +332,9 @@ def main() -> int:
                 joblib.delayed(_worker_fn)(data, output_dir=output_dir, settings=settings, log_level=args.log_level)
                 for data in chunk
             ):
-                if not result["ok"]:
+                if result["ok"]:
+                    written.append(result["path"])
+                else:
                     failed += 1
                     failure_handle.write(json.dumps(result) + "\n")
                     failure_handle.flush()
@@ -337,6 +342,9 @@ def main() -> int:
 
     succeeded = len(scenes) - failed
     log.info("Conversion complete. %d/%d succeeded, %d failed.", succeeded, len(scenes), failed)
+    if settings.validate_level >= 3 and written:
+        audit = replay_audit.audit_and_fix(sorted(written), args.workers)
+        (output_dir / "replay_audit.json").write_text(json.dumps(audit))
     return 0 if succeeded else 1  # tolerate partial failures and fail only if nothing converted
 
 
