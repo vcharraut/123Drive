@@ -26,7 +26,7 @@ dependencies = [
   "joblib",
   "scipy",
   "shapely",
-  "py123d==0.7.0",
+  "py123d==0.8.0",
 ]
 
 # py123d fork, pinned as a git submodule (branch vcha)
