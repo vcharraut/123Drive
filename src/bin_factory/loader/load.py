@@ -55,7 +55,9 @@ def discover_scenes(
 def _shift_start(scene: py123d_api.SceneAPI, iterations: int) -> py123d_api.SceneAPI:
     # Moves the scene start by `iterations` (negative: back over its history) and keeps its end; the scene keeps no
     # history, as conversion reads only the current frame and the future.
-    cls, (log_dir, _, *other_args) = scene.__reduce__()
+    reduced = scene.__reduce__()
+    assert isinstance(reduced, tuple)
+    cls, (log_dir, _, *other_args) = reduced
     metadata = scene.scene_metadata
     start = metadata.initial_idx + iterations * metadata.target_iteration_stride
     start_uuid = sync_utils.get_sync_table(pathlib.Path(log_dir))["sync.uuid"][start].as_py()

@@ -8,7 +8,7 @@ import numpy as np
 import shapely
 from scipy.sparse import csr_matrix
 from scipy.sparse.csgraph import breadth_first_order, connected_components
-from scipy.spatial import Delaunay, cKDTree
+from scipy.spatial import Delaunay, KDTree
 from shapely.geometry import LineString, MultiPoint, Point, Polygon
 from shapely.ops import split, substring
 
@@ -119,7 +119,7 @@ def street_graph(
         chain += [(start + i, start + i + 1) for i in range(count)]
     vertices, inverse = np.unique(np.round(np.concatenate(vertices), 3), axis=0, return_inverse=True)
     # Merge boulevard vertices closer than a third of the spacing, such as near-coincident crossings.
-    near = np.array(sorted(cKDTree(vertices).query_pairs(spacing / 3)), dtype=int).reshape(-1, 2)
+    near = np.array(sorted(KDTree(vertices).query_pairs(spacing / 3)), dtype=int).reshape(-1, 2)
     pairs = csr_matrix((np.ones(len(near)), (near[:, 0], near[:, 1])), shape=(len(vertices), len(vertices)))
     group = connected_components(pairs, directed=False)[1]
     vertices = vertices[np.unique(group, return_index=True)[1]]
@@ -153,7 +153,7 @@ def street_graph(
     points = np.vstack((vertices, fabric[inside, :2]))
     owner = np.r_[np.full(len(vertices), -1), fabric[inside, 2]].astype(int)
     cell = np.vstack((np.zeros((len(vertices), 2)), fabric[inside, 3:]))
-    close = np.array(sorted(cKDTree(points).query_pairs(0.15 * spacing)), dtype=int).reshape(-1, 2)
+    close = np.array(sorted(KDTree(points).query_pairs(0.15 * spacing)), dtype=int).reshape(-1, 2)
     kept = np.setdiff1d(np.arange(len(points)), close[close[:, 1] >= len(vertices), 1])
     points, owner, cell = points[kept], owner[kept], cell[kept]
     # Uneven gaps can stop the last street well inside the outline; stretch the town to fill its extent.
@@ -395,8 +395,8 @@ def street_plan(
         if bike >= profile["bike"] * total:
             break
         members = np.flatnonzero((stroke == candidate) & ~arm & (typed == 0).all(axis=1))
-        contraflow = (rng.random() < profile["contraflow"]) & ~directions[members].all(axis=1)
-        typed[members] = np.where(directions[members] ^ contraflow[:, None], BIKE, 0)
+        contraflow = (rng.random() < profile["contraflow"]) & ~directions[members].all(axis=1, keepdims=True)
+        typed[members] = np.where(directions[members] ^ contraflow, BIKE, 0)
         bike += lengths[members].sum()
     # Keep bus and bike lanes followable: each end needs another street to carry on, in its own lane or with cars.
     changed = True
@@ -941,7 +941,7 @@ def intersection_rules(
     ]
     importance = {node: major[(edges == node).any(axis=1)].sum() + degree[node] + rng.random() for node in eligible}
     count = int(profile["signals"] * len(candidates) + rng.random())
-    signalized = set(sorted(eligible, key=importance.get, reverse=True)[:count])
+    signalized = set(sorted(eligible, key=importance.__getitem__, reverse=True)[:count])
     rules = {}
     signed = []
     for node in candidates:
