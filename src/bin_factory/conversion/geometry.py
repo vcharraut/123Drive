@@ -1,3 +1,5 @@
+import itertools
+
 import numpy as np
 from shapely import geometry as shapely_geom
 
@@ -78,8 +80,20 @@ def resample_polyline(polyline: np.ndarray, max_segment_length: float) -> np.nda
 
 
 def _simplify_polyline(polyline: np.ndarray, tolerance: float) -> np.ndarray:
-    # Shapely simplifies in 2D and keeps the retained vertices' z
-    return np.array(shapely_geom.LineString(polyline).simplify(tolerance).coords)
+    """Drop the vertices that move the line by at most ``tolerance`` in xy and in height."""
+    # Shapely simplifies in 2D and would straighten hills, so the vertex index goes through as z and the vertices that
+    # the height needs come back, the worst of each segment at a time
+    indexed = np.column_stack([polyline[:, :2], np.arange(len(polyline))])
+    kept = np.array(shapely_geom.LineString(indexed).simplify(tolerance).coords)[:, 2].astype(int)
+    station, z = schema.arc_length(polyline[:, :2]), polyline[:, 2]
+    while True:
+        error = np.abs(np.interp(station, station[kept], z[kept]) - z)
+        error[kept] = 0.0
+        spans = [start + error[start:end].argmax() for start, end in itertools.pairwise(kept)]
+        missing = [vertex for vertex in spans if error[vertex] > tolerance]
+        if not missing:
+            return polyline[kept]
+        kept = np.sort(np.append(kept, missing))
 
 
 def locate_on_polyline(
