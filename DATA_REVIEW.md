@@ -9,7 +9,6 @@ git history of this file (`1ed26ef`).
 
 | # | Action | Where | Notes |
 |---|---|---|---|
-| 18 | Speed signs for Town13 | py123d `carla_maps/speed_signs.json` | Loading Town13 exceeds the 62 GB RAM and the server is OOM-killed, also with a 300 m `tile_stream_distance`. Its `.xodr` has no speed signals, so the signs need CARLA: add swap or use a larger machine. Until then Town13 keeps its road limits (up to 120 km/h) |
 | 35 | Make Town15 usable in the `carla_*` evals | py123d OpenDRIVE edges, or Macadam's off-road check | IDM on centerlines at benchmark density (15 agents per lane km, 500 steps, 5 seeds) gets 4.7 off-road flags per 100 km at 12 places, 14 of them on lane 149; the 8 eval towns get 0 to 3.2. Lanes there are 2.2 to 2.4 m wide with the kerb 1.1 to 1.5 m from the centerline, so a centered vehicle 2.3 m or wider touches it. One lane has no successor, and agents routed onto it are removed ("route too short for goal generation"). Town15 is otherwise eval-sized: 38 lane km, 512 agents, 0.16 GB, 6 s per scenario |
 | 36 | Decide on a long-route benchmark for Town11, Town12 and Town13 | Macadam `evaluation.yaml` | At 675 to 898 lane km the 512-agent cap leaves under 1 agent per km (15 in the eval towns), and each env takes about 2 GB and up to 40 s per scenario. Town12 and Town13 have the same kerb false positives as task 35 (3.0 and 2.3 per 100 km at 42 and 28 places); Town11 (5 lanes) and Town12 (8) have lanes with no successor. The `carla_*` benchmarks use `num_maps: 8`, which takes Town01 to Town10HD from the sorted `bins/v0.4.1/maps/carla_towns`, so these towns are not in them |
 | 37 | Fix the Town03 and Town06 rails defects | py123d OpenDRIVE parser | IDM on centerlines goes off-road on the Town03 lane-drop link 385 to 387, which jumps 3.5 m sideways, and on Town06 lane 397, which zig-zags 0.25 m about 2 m after its start (`_trim_end_hooks` only checks the first 0.5 m). Both towns are in the `carla_*` evals |
@@ -58,8 +57,9 @@ In commit order.
   the other towns keep their 2026-10-16 maps. The `opendrive` preset now uses `speed_limit_source = "signs"`, so lanes
   take the last sign's limit and 30 km/h before the first sign, as CARLA vehicles do. Road limits went up to 105 km/h;
   sign limits are 30 to 90 km/h (120 km/h on Town12 highways), and Town10HD, which has no signs, is 30 km/h
-  throughout. Town13 is unchanged (task 18). The sign rows split lane sections: Town11 grows from 2357 to 4536
-  lanes (54 to 112 MB) and Town12 from 7810 to 10400 (270 to 451 MB), mostly from the lane distance matrix.
+  throughout. Town13 got its signs on 2026-12-20, exported from CARLA 1.0. The sign rows split lane sections: Town11
+  grows from 2357 to 4536 lanes (54 to 112 MB) and Town12 from 7810 to 10400 (270 to 451 MB), mostly from the lane
+  distance matrix.
 - Won't fix: traffic-light phases stay `-1` for nuPlan and WOD (former task 7). Macadam uses `junction_id` and
   `phase_idx` only to generate light cycles for map-only data; logged scenes replay their per-frame states. CARLA
   has phases on 3039 of 4951 controls.

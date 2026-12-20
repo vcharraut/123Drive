@@ -20,8 +20,8 @@ values. Boolean flags enabled by a preset cannot currently be disabled from the 
 
 Road-edge reversal adapts the source direction convention. CARLA and OpenDRIVE use
 the last speed sign and default to 30 km/h before the first sign. OpenDRIVE towns
-without exported signs (Town13) keep road speed limits. OpenDRIVE keeps on-road
-static objects. Off-road shoulder edges follow
+without exported signs keep road speed limits. OpenDRIVE keeps on-road
+static objects, and concrete median barriers become road edges. Off-road shoulder edges follow
 lane boundaries; ramp widening gives vehicles more room on tight curves.
 
 NuRec scenes start at their second frame, since py123d places the first one before the first
