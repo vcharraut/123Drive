@@ -131,6 +131,14 @@ turns are unprotected. Where the source names no junction for a light, as in nuP
 static map takes the junction of the lanes after the light's approach lanes. A scene
 leaves such a light without IDs, because scenes replay their logged light states.
 
+On static maps a stop or yield sign also holds on a lane that a light controls, as in
+CARLA. A light's stop line may lie before a link shorter than 6 m that leads into its
+junction, where two junctions follow each other. In the CARLA towns, light lines and
+the lines of the signs that CARLA 1.0 scores lie where its leaderboard scores them. The
+other signs of Town12 and Town13 keep their 0.9.16 or OpenDRIVE lines.
+A light on the lanes of a CARLA stop sign shares the sign's line (Town03), as CARLA
+scores the stop whatever the light shows.
+
 Metadata stores the coordinate origin in float64 `origin_xyz`. It also stores the source
 scene UUID, log name, split, and extraction versions for logs and maps.
 Add the origin to restore source coordinates. When `map_has_z` is false, elevation stays flat.

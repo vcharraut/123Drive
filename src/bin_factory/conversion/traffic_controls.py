@@ -12,6 +12,8 @@ from bin_factory.log_context import log
 SAME_APPROACH_RAD = 0.35  # ~20 deg: lights this close in heading serve the same approach
 FACING_APPROACH_RAD = 0.785  # up to ~45 deg off exactly opposite, two approaches still face each other
 ZONE_MAX_GAP = 1.5  # metres between a light's approach path and a stop zone of that approach
+SHORT_ENTRY_M = 6.0  # a stop line may lie on the lane before an entry lane this short (a link between two junctions)
+SIGN_TYPES = (puffer_types.TCType.STOP_SIGN, puffer_types.TCType.YIELD_SIGN)
 
 
 def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.ExtractionExtras) -> None:
@@ -47,6 +49,9 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
     # Then stop zones, on the lanes no control covers yet
     light_lanes = {control.controlled_lanes[0] for control in controls}
     covered_lanes = set(light_lanes)
+    # Static maps: a sign also holds on a lane a light controls (CARLA scores both), so signs only skip signs' lanes
+    static = not scenario.metadata.scenario_length
+    sign_lanes: set[int] = set()
     next_id = max((tc.id for tc in controls), default=-1) + 1
     for element_data in extras.stop_zones:
         stop_zone_type = element_data.type
@@ -56,10 +61,11 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
         # Drop approach lanes whose successor already carries a light. Skip lanes that already have a control so
         # overlapping nuPlan TL polygons and WOMD stop signs do not duplicate controls. A light leaves out bike
         # lanes, as logged lights do.
+        is_sign = static and stop_zone_type in SIGN_TYPES
         controlled_lanes = [
             lid
             for lid in element_data.controlled_lanes
-            if lid not in covered_lanes
+            if lid not in (sign_lanes if is_sign else covered_lanes)
             and not (
                 is_light
                 and (
@@ -80,7 +86,6 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
             near_lanes = controlled_lanes + [e for lid in controlled_lanes for e in lanes_by_id[lid].entry_lanes]
             heading = _heading_near(np.asarray(element_data.polygon)[:, :2].mean(axis=0), near_lanes, lanes_by_id)
             stop_line = _stop_line_from_polygon(element_data.polygon, heading)
-            static = not scenario.metadata.scenario_length
             if is_light and static and _misses_a_path(stop_line, controlled_lanes, lanes_by_id):
                 # PY123D-REPORT[nuplan]: a light's stop polygon may lie on another approach while a second polygon
                 # names the same lanes, or cross its lanes at a slant, so a line through the polygon centre misses
@@ -112,7 +117,7 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
                 phase_idx=phase if junction >= 0 else -1,
             ),
         )
-        covered_lanes.update(controlled_lanes)
+        (sign_lanes if is_sign else covered_lanes).update(controlled_lanes)
         next_id += 1
 
     scenario.traffic_controls = group_facing_phases(controls)
@@ -232,8 +237,15 @@ def _stop_line_at_zone(
 
 
 def _misses_a_path(stop_line: np.ndarray, lane_ids: list[int], lanes_by_id: dict[int, schema.RoadPolyline]) -> bool:
-    """Return whether a path from an entry lane through ``lane_ids`` into an exit lane never crosses ``stop_line``."""
+    """Return whether a path from an entry lane through ``lane_ids`` into an exit lane never crosses ``stop_line``.
+
+    A path through a short entry lane (a link between two junctions) also crosses a line on a lane before it.
+    """
     line = shapely.LineString(stop_line[:, :2])
+
+    def crosses(parts: list) -> bool:
+        return shapely.LineString(np.vstack([np.asarray(p, dtype=np.float64) for p in parts])[:, :2]).intersects(line)
+
     for lane_id in lane_ids:
         lane = lanes_by_id[lane_id]
         entries = [entry_id for entry_id in lane.entry_lanes if entry_id in lanes_by_id] or [None]
@@ -245,8 +257,13 @@ def _misses_a_path(stop_line: np.ndarray, lane_ids: list[int], lanes_by_id: dict
                     + [lane.polyline]
                     + ([lanes_by_id[exit_id].polyline] if exit_id is not None else [])
                 )
-                path = np.vstack([np.asarray(part, dtype=np.float64) for part in parts])
-                if not shapely.LineString(path[:, :2]).intersects(line):
+                entry = lanes_by_id[entry_id] if entry_id is not None else None
+                before = [
+                    lanes_by_id[b].polyline
+                    for b in (entry.entry_lanes if entry is not None and entry.length < SHORT_ENTRY_M else [])
+                    if b in lanes_by_id
+                ]
+                if not crosses(parts) and not any(crosses([b, *parts]) for b in before):
                     return True
     return False
 

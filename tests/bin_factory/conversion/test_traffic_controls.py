@@ -223,3 +223,36 @@ def test_light_line_on_entry_lane_upstream_of_junction_connectors_is_kept():
     (light,) = scenario.traffic_controls
     assert light.stop_line[:, 0] == pytest.approx([9.0, 9.0])
     assert np.hypot(*(light.stop_line[1, :2] - light.stop_line[0, :2])) == pytest.approx(4.0)
+
+
+@pytest.mark.parametrize(("link_length", "kept"), [(5.0, True), (7.0, False)])
+def test_light_line_behind_a_short_link_between_junctions_is_kept(link_length, kept):
+    # CARLA scores a red light before the first of two back-to-back junctions: the line lies on approach 1, before
+    # link 2 (between the junctions) and connector 3 (the controlled lane). A line before a long link is rebuilt.
+    street = puffer_types.LaneType.SURFACE_STREET
+    lanes = {
+        1: _lane(street, [[-30, 0, 0], [-link_length, 0, 0]]),
+        2: _lane(street, [[-link_length, 0, 0], [0, 0, 0]]),
+        3: _lane(street, [[0, 0, 0], [20, 0, 0]]),
+    }
+    lanes[1].exit_lanes, lanes[2].entry_lanes, lanes[2].exit_lanes, lanes[3].entry_lanes = [2], [1], [3], [2]
+    scenario = _scenario(lanes, length=0)
+    x0 = -link_length - 2
+    polygon = np.array([[x0, -2, 0], [x0 + 1, -2, 0], [x0 + 1, 2, 0], [x0, 2, 0]], dtype=np.float64)
+    zone = schema.StopZone(type=int(puffer_types.TCType.TRAFFIC_LIGHT), polygon=polygon, controlled_lanes=[3])
+    process_traffic_controls(scenario, schema.ExtractionExtras(stop_zones=[zone]))
+
+    (light,) = scenario.traffic_controls
+    assert (light.stop_line[:, 0] == pytest.approx([x0 + 0.5, x0 + 0.5])) == kept
+
+
+def test_static_map_stop_sign_also_holds_on_a_light_lane():
+    # CARLA scores a stop sign on a lane that a light also controls; scenes keep one control per lane.
+    lanes = {1: _lane(puffer_types.LaneType.SURFACE_STREET, [[0, 0, 0], [10, 0, 0]])}
+    square = np.array([[-1, -2, 0], [0, -2, 0], [0, 2, 0], [-1, 2, 0]], dtype=np.float64)
+    light, stop = int(puffer_types.TCType.TRAFFIC_LIGHT), int(puffer_types.TCType.STOP_SIGN)
+    zones = [schema.StopZone(light, square, [1]), schema.StopZone(stop, square, [1])]
+    for length, types in ((0, [light, stop]), (5, [light])):
+        scenario = _scenario({1: dataclasses.replace(lanes[1])}, length)
+        process_traffic_controls(scenario, schema.ExtractionExtras(stop_zones=zones))
+        assert [control.type for control in scenario.traffic_controls] == types
