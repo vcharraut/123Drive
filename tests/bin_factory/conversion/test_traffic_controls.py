@@ -256,3 +256,25 @@ def test_static_map_stop_sign_also_holds_on_a_light_lane():
         scenario = _scenario({1: dataclasses.replace(lanes[1])}, length)
         process_traffic_controls(scenario, schema.ExtractionExtras(stop_zones=zones))
         assert [control.type for control in scenario.traffic_controls] == types
+
+
+def test_closed_stop_zone_polygon_uses_unbiased_centroid_for_heading():
+    # A closed 5-vertex stop strip on lane 1 (heading 0) near diverging lane 2 (heading 30 deg) must not weight
+    # vertex 0 twice and drift its centroid onto lane 2, which would slice the 0.5 m strip diagonally into a stub.
+    street = puffer_types.LaneType.SURFACE_STREET
+    lanes = {
+        1: _lane(street, [[0, 0, 0], [10, 0, 0]]),
+        2: _lane(street, [[0, 0.4, 0], [10, 6.2, 0]]),
+    }
+    # Closed rectangle centred on (0, 0): 0.5 m along x, 3.5 m across y, repeated corner at y=+1.75 (toward lane 2).
+    closed_strip = np.array(
+        [[-0.25, 1.75, 0], [0.25, 1.75, 0], [0.25, -1.75, 0], [-0.25, -1.75, 0], [-0.25, 1.75, 0]],
+        dtype=np.float64,
+    )
+    zone = schema.StopZone(int(puffer_types.TCType.STOP_SIGN), closed_strip, controlled_lanes=[1, 2])
+    scenario = _scenario(lanes, length=0)
+    process_traffic_controls(scenario, schema.ExtractionExtras(stop_zones=[zone]))
+
+    (stop,) = scenario.traffic_controls
+    assert stop.heading == pytest.approx(0.0, abs=1e-6)
+    assert np.hypot(*(stop.stop_line[1, :2] - stop.stop_line[0, :2])) == pytest.approx(3.5, abs=1e-6)

@@ -84,7 +84,10 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
         try:
             # The zone may lie on the controlled lanes or on the lanes entering them.
             near_lanes = controlled_lanes + [e for lid in controlled_lanes for e in lanes_by_id[lid].entry_lanes]
-            heading = _heading_near(np.asarray(element_data.polygon)[:, :2].mean(axis=0), near_lanes, lanes_by_id)
+            poly = np.asarray(element_data.polygon, dtype=np.float64)
+            if len(poly) > 1 and np.allclose(poly[0], poly[-1]):
+                poly = poly[:-1]
+            heading = _heading_near(poly[:, :2].mean(axis=0), near_lanes, lanes_by_id)
             stop_line = _stop_line_from_polygon(element_data.polygon, heading)
             if is_light and static and _misses_a_path(stop_line, controlled_lanes, lanes_by_id):
                 # PY123D-REPORT[nuplan]: a light's stop polygon may lie on another approach while a second polygon
