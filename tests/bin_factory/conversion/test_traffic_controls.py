@@ -278,3 +278,19 @@ def test_closed_stop_zone_polygon_uses_unbiased_centroid_for_heading():
     (stop,) = scenario.traffic_controls
     assert stop.heading == pytest.approx(0.0, abs=1e-6)
     assert np.hypot(*(stop.stop_line[1, :2] - stop.stop_line[0, :2])) == pytest.approx(3.5, abs=1e-6)
+
+
+def test_stop_line_inside_a_junction_faces_its_approach_where_the_lane_turns():
+    # The strip is square to the approach (heading 0); the junction lane under it already turns by 30 deg.
+    street = puffer_types.LaneType.SURFACE_STREET
+    lanes = {1: _lane(street, [[-10, 0, 0], [0, 0, 0]]), 2: _lane(street, [[0, 0, 0], [8.66, 5, 0]])}
+    lanes[2].entry_lanes, lanes[2].intersection_id = [1], 7
+    strip = np.array([[2.75, 0, 0], [3.25, 0, 0], [3.25, 3.5, 0], [2.75, 3.5, 0], [2.75, 0, 0]], dtype=np.float64)
+    zone = schema.StopZone(int(puffer_types.TCType.STOP_SIGN), strip, controlled_lanes=[2], intersection_id=7)
+    scenario = _scenario(lanes, length=0)
+    process_traffic_controls(scenario, schema.ExtractionExtras(stop_zones=[zone]))
+
+    (stop,) = scenario.traffic_controls
+    assert stop.heading == pytest.approx(0.0, abs=1e-6)
+    assert stop.stop_line[:, 0] == pytest.approx([3.0, 3.0])
+    assert sorted(stop.stop_line[:, 1]) == pytest.approx([0.0, 3.5])

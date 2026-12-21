@@ -87,7 +87,11 @@ def process_traffic_controls(scenario: schema.PufferScenario, extras: schema.Ext
             poly = np.asarray(element_data.polygon, dtype=np.float64)
             if len(poly) > 1 and np.allclose(poly[0], poly[-1]):
                 poly = poly[:-1]
-            heading = _heading_near(poly[:, :2].mean(axis=0), near_lanes, lanes_by_id)
+            heading, zone_lane_id = _heading_near(poly[:, :2].mean(axis=0), near_lanes, lanes_by_id)
+            in_junction = element_data.intersection_id >= 0 and lanes_by_id[zone_lane_id].intersection_id >= 0
+            if static and in_junction and stop_zone_type != puffer_types.TCType.YIELD_SIGN:
+                # A CARLA stop line inside the junction faces its approach, while the lane under it may already turn
+                heading = _heading_across(poly, heading)
             stop_line = _stop_line_from_polygon(element_data.polygon, heading)
             if is_light and static and _misses_a_path(stop_line, controlled_lanes, lanes_by_id):
                 # PY123D-REPORT[nuplan]: a light's stop polygon may lie on another approach while a second polygon
@@ -311,8 +315,10 @@ def _stop_line_across_lanes(
     return heading, np.array([_cross_line(right[0], right[1], heading)[0], _cross_line(left[0], left[1], heading)[1]])
 
 
-def _heading_near(point: np.ndarray, lane_ids: list[int], lanes_by_id: dict[int, schema.RoadPolyline]) -> float:
-    """Return the direction of the nearest lane segment at ``point``.
+def _heading_near(
+    point: np.ndarray, lane_ids: list[int], lanes_by_id: dict[int, schema.RoadPolyline]
+) -> tuple[float, int]:
+    """Return the direction of the nearest lane segment at ``point``, and its lane.
 
     Stop zones may sit at an approach lane's end in nuPlan or inside a CARLA junction.
     Use the direction at the zone to orient its stop line.
@@ -321,8 +327,16 @@ def _heading_near(point: np.ndarray, lane_ids: list[int], lanes_by_id: dict[int,
     for lane_id in lane_ids:
         polyline = np.asarray(lanes_by_id[lane_id].polyline, dtype=np.float64)
         distance, _, direction, _ = locate_on_polyline(point[None], polyline)
-        candidates.append((float(distance[0]), float(direction[0])))
-    return min(candidates)[1]
+        candidates.append((float(distance[0]), float(direction[0]), lane_id))
+    return min(candidates)[1:]
+
+
+def _heading_across(polygon: np.ndarray, heading: float) -> float:
+    """Return the direction square to the longest edge of ``polygon``, on the side of ``heading``."""
+    edges = np.roll(polygon[:, :2], -1, axis=0) - polygon[:, :2]
+    edge = edges[np.linalg.norm(edges, axis=1).argmax()]
+    square = math.atan2(edge[0], -edge[1])
+    return square if math.cos(square - heading) >= 0 else math.remainder(square + math.pi, 2 * math.pi)
 
 
 def _stop_line_from_polygon(polygon: np.ndarray, heading: float) -> np.ndarray:
